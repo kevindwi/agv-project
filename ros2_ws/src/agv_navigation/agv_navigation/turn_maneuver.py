@@ -113,8 +113,7 @@ class TurnManeuverController:
         else:
             turned = (now - self.turn_started_at) * self.turn_speed
 
-        min_blind_angle = max(0.95, self.active_turn_angle * 0.80)
-        if turned >= self.active_turn_angle or (turned >= min_blind_angle and line_found):
+        if turned >= self.active_turn_angle:
             self.seek_phase = 0
             self.seek_phase_yaw = current_yaw
             self.seek_phase_started_at = now
@@ -174,7 +173,7 @@ class TurnManeuverController:
                 self.was_line_found = False
 
             seek_speed = max(self.min_turn_speed, self.turn_speed * 0.40)
-            forward_limit = min(0.25, self.reacquire_search_angle * 0.45)
+            forward_limit = max(0.45, self.reacquire_search_angle * 0.75)
 
             if odom_received:
                 searched = abs(angle_distance(current_yaw, self.seek_phase_yaw))

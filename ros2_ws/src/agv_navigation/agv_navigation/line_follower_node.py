@@ -52,8 +52,8 @@ class LineFollowerNode(Node):
         self.declare_parameter("debug_publish_rate_hz", 5.0)
 
         # Parameter manuver belok (Fase 4)
-        self.declare_parameter("turn_angle_rad", 1.25)
-        self.declare_parameter("u_turn_angle_rad", 2.75)
+        self.declare_parameter("turn_angle_rad", 1.45)
+        self.declare_parameter("u_turn_angle_rad", 2.95)
         self.declare_parameter("turn_speed_radps", 0.35)
         self.declare_parameter("min_turn_speed_radps", 0.12)
         self.declare_parameter("yaw_kp", 1.2)
@@ -256,6 +256,9 @@ class LineFollowerNode(Node):
             elif event == "REACHED_TARGET":
                 self.mission_state = "SEEK_LINE"
                 self.cmd_vel_pub.publish(Twist())
+                self.get_logger().info(
+                    f"Coarse turn selesai ({self.turn_ctrl.accumulated_yaw:.2f} rad), masuk SEEK_LINE (line_found={res.line_found})."
+                )
                 self._publish_status("SEEKING_LINE", force=True)
             else:
                 twist = Twist()

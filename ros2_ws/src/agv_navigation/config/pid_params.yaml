@@ -14,8 +14,8 @@ line_follower_node:
     processing_fps: 15.0
     debug_publish_rate_hz: 10.0
     # Manuver belok Fase 4 (odometri IMU BNO055 + LCTT + bidirectional sweep)
-    turn_angle_rad: 1.25 # ~72 derajat coarse turn sebelum LCTT mengunci garis cabang (90°)
-    u_turn_angle_rad: 2.75 # ~158 derajat coarse turn untuk putar balik (180°) + LCTT
+    turn_angle_rad: 1.45 # ~83 derajat coarse turn sebelum LCTT mengunci garis cabang (90°)
+    u_turn_angle_rad: 2.95 # ~169 derajat coarse turn untuk putar balik (180°) + LCTT
     turn_speed_radps: 0.35
     min_turn_speed_radps: 0.12 # kecepatan putar minimum saat ramp-down
     yaw_kp: 1.2 # gain proporsional deselerasi yaw
