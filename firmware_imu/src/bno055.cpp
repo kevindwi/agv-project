@@ -139,7 +139,7 @@ bool Bno055Driver::writeReg(uint8_t reg, uint8_t value) {
 bool Bno055Driver::readLen(uint8_t startReg, uint8_t *buffer, size_t len) {
   _wire.beginTransmission(_addr);
   _wire.write(startReg);
-  if (_wire.endTransmission(false) != 0) {
+  if (_wire.endTransmission(true) != 0) {
     return false;
   }
   const size_t received = _wire.requestFrom(_addr, (uint8_t)len);

@@ -20,6 +20,27 @@ void sendLine(const char *line) {
 #endif
 }
 
+void reportI2cScan() {
+  char buf[96] = "S,I2C_SCAN:";
+  size_t pos = strlen(buf);
+  bool foundAny = false;
+  for (uint8_t addr = 1; addr < 127; ++addr) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission(true) == 0) {
+      int n = snprintf(buf + pos, sizeof(buf) - pos, "%s0x%02X",
+                       foundAny ? "," : "", addr);
+      if (n > 0 && pos + (size_t)n < sizeof(buf)) {
+        pos += (size_t)n;
+      }
+      foundAny = true;
+    }
+  }
+  if (!foundAny) {
+    snprintf(buf + pos, sizeof(buf) - pos, "NONE");
+  }
+  sendLine(buf);
+}
+
 void processCommandChar(char c) {
   if (c == 'R' || c == 'r') {
     if (imu.begin(BNO055_ADDR_PRIMARY, BNO055_ADDR_ALT)) {
@@ -55,7 +76,7 @@ void setup() {
 
   Wire.begin(I2C_SDA_PIN, I2C_SCL_PIN);
   Wire.setClock(I2C_CLOCK_HZ);
-  Wire.setTimeOut(20);
+  Wire.setTimeOut(50);
 
   char statusBuf[48];
   if (imu.begin(BNO055_ADDR_PRIMARY, BNO055_ADDR_ALT)) {
@@ -64,6 +85,7 @@ void setup() {
     sendLine(statusBuf);
   } else {
     sendLine("S,ERR_BNO055_NOT_FOUND");
+    reportI2cScan();
   }
 }
 
@@ -82,6 +104,7 @@ void loop() {
         sendLine(statusBuf);
       } else {
         sendLine("S,ERR_BNO055_NOT_FOUND");
+        reportI2cScan();
       }
     }
     return;
