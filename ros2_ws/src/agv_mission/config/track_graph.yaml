@@ -1,0 +1,60 @@
+# Peta Graf Topologi Lintasan AGV (Bentuk Huruf H + Bawah Tersambung)
+#
+# Penempatan 6 Checkpoint (Start di ujung atas kiri CP1 menghadap Selatan):
+#
+#   [CP1]                   [CP20]  <-- Ujung atas (CP1 = Start/Home, CP20 = Ujung atas kanan)
+#     |                       |
+#   [CP2] ---------------- [CP3]    <-- Persimpangan tengah (T-junction)
+#     |                       |
+#   [CP5] ---------------- [CP30]   <-- Bagian bawah tersambung
+#
+# Format tiap edge:
+#   from_id:
+#     to_id:
+#       heading: "N" | "E" | "S" | "W"   (arah kompas keluar dari from_id)
+#       distance_m: <float>              (perkiraan jarak untuk bobot Dijkstra)
+#       # arrival_heading: "N"|"E"|"S"|"W" (opsional jika jalur berbelok di antara 2 CP)
+
+track_graph:
+  1:
+    2:
+      heading: "S"
+      distance_m: 1.5
+  2:
+    1:
+      heading: "N"
+      distance_m: 1.5
+    3:
+      heading: "E"
+      distance_m: 2.0
+    5:
+      heading: "S"
+      distance_m: 1.5
+  3:
+    2:
+      heading: "W"
+      distance_m: 2.0
+    20:
+      heading: "N"
+      distance_m: 1.5
+    30:
+      heading: "S"
+      distance_m: 1.5
+  20:
+    3:
+      heading: "S"
+      distance_m: 1.5
+  5:
+    2:
+      heading: "N"
+      distance_m: 1.5
+    30:
+      heading: "E"
+      distance_m: 2.0
+  30:
+    5:
+      heading: "W"
+      distance_m: 2.0
+    3:
+      heading: "N"
+      distance_m: 1.5

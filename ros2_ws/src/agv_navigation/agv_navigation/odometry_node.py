@@ -1,16 +1,30 @@
-"""Estimasi odometri DDMR dari delta encoder dan publikasi odom, TF, dan visualisasi 3D robot."""
+"""Estimasi odometri DDMR (fusi jarak Encoder + orientasi IMU BNO055) serta publikasi odom, TF, dan visualisasi 3D robot."""
 
 import math
+import time
 from geometry_msgs.msg import Point, PoseStamped, TransformStamped
 from nav_msgs.msg import Odometry, Path
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from sensor_msgs.msg import Imu
 from std_msgs.msg import Int64MultiArray
 from tf2_ros import TransformBroadcaster
 from visualization_msgs.msg import MarkerArray
 
 from .robot_visualizer import create_robot_markers
+
+
+def normalize_angle(angle: float) -> float:
+    """Normalisasi sudut ke rentang [-pi, pi]."""
+    return math.atan2(math.sin(angle), math.cos(angle))
+
+
+def quaternion_to_yaw(qx: float, qy: float, qz: float, qw: float) -> float:
+    """Ekstrak sudut yaw (rotasi sumbu Z) dari quaternion."""
+    siny_cosp = 2.0 * (qw * qz + qx * qy)
+    cosy_cosp = 1.0 - 2.0 * (qy * qy + qz * qz)
+    return math.atan2(siny_cosp, cosy_cosp)
 
 
 class OdometryNode(Node):
@@ -30,6 +44,10 @@ class OdometryNode(Node):
         self.declare_parameter("odom_publish_rate_hz", 20.0)
         self.declare_parameter("odom_frame_id", "odom")
         self.declare_parameter("base_frame_id", "base_link")
+        self.declare_parameter("use_imu", True)
+        self.declare_parameter("imu_topic", "/imu/data")
+        self.declare_parameter("invert_imu_yaw", False)
+        self.declare_parameter("imu_timeout_sec", 0.5)
 
         self.wheel_diameter = float(self.get_parameter("wheel_diameter_m").value)
         self.wheel_separation = float(self.get_parameter("wheel_separation_m").value)
@@ -41,6 +59,10 @@ class OdometryNode(Node):
         odom_topic = str(self.get_parameter("odom_topic").value)
         path_topic = str(self.get_parameter("path_topic").value)
         marker_topic = str(self.get_parameter("marker_topic").value)
+        self.use_imu = bool(self.get_parameter("use_imu").value)
+        imu_topic = str(self.get_parameter("imu_topic").value)
+        self.invert_imu_yaw = bool(self.get_parameter("invert_imu_yaw").value)
+        self.imu_timeout = max(0.1, float(self.get_parameter("imu_timeout_sec").value))
         self.max_path_poses = int(self.get_parameter("max_path_poses").value)
         path_publish_rate = float(self.get_parameter("path_publish_rate_hz").value)
         odom_publish_rate = float(self.get_parameter("odom_publish_rate_hz").value)
@@ -51,6 +73,11 @@ class OdometryNode(Node):
         self.linear_velocity = 0.0
         self.angular_velocity = 0.0
         self.last_encoder_time = None
+
+        # State fusi IMU
+        self.imu_active = False
+        self.last_imu_time = 0.0
+        self.imu_yaw_offset = 0.0
 
         self.odom_publisher = self.create_publisher(Odometry, odom_topic, 10)
         self.path_publisher = self.create_publisher(Path, path_topic, 10)
@@ -63,14 +90,43 @@ class OdometryNode(Node):
         self.encoder_subscription = self.create_subscription(
             Int64MultiArray, encoder_topic, self.encoder_callback, 10
         )
+        if self.use_imu:
+            self.imu_subscription = self.create_subscription(
+                Imu, imu_topic, self.imu_callback, 20
+            )
 
         # Timer periodik: Memastikan TF dan Odometry selalu aktif & realtime di RViz bahkan saat diam
         self.odom_timer = self.create_timer(1.0 / odom_publish_rate, self.publish_odom_and_tf)
         self.path_timer = self.create_timer(1.0 / path_publish_rate, self.publish_path)
 
         self.get_logger().info(
-            f"Odometri aktif: {encoder_topic} -> {odom_topic}, TF {self.odom_frame_id} -> {self.base_frame_id}"
+            f"Odometri aktif: {encoder_topic} + IMU({imu_topic if self.use_imu else 'off'}) -> {odom_topic}"
         )
+
+    def _is_imu_fresh(self) -> bool:
+        return (
+            self.use_imu
+            and self.imu_active
+            and (time.monotonic() - self.last_imu_time) <= self.imu_timeout
+        )
+
+    def imu_callback(self, msg: Imu):
+        now = time.monotonic()
+        q = msg.orientation
+        raw_yaw = quaternion_to_yaw(q.x, q.y, q.z, q.w)
+        sign = -1.0 if self.invert_imu_yaw else 1.0
+
+        # Selaraskan offset saat pertama kali menerima IMU atau setelah reconnect tanpa lompatan sudut
+        if not self.imu_active or (now - self.last_imu_time) > self.imu_timeout:
+            self.imu_yaw_offset = normalize_angle(raw_yaw - sign * self.theta)
+            if not self.imu_active:
+                self.get_logger().info("Fusi orientasi IMU BNO055 aktif pada OdometryNode!")
+            self.imu_active = True
+
+        self.last_imu_time = now
+        self.theta = normalize_angle(sign * normalize_angle(raw_yaw - self.imu_yaw_offset))
+        self.angular_velocity = sign * float(msg.angular_velocity.z)
+        self.publish_odom_and_tf()
 
     def encoder_callback(self, message: Int64MultiArray):
         if len(message.data) != 2:
@@ -81,19 +137,26 @@ class OdometryNode(Node):
         left_distance = left_ticks * distance_per_tick
         right_distance = right_ticks * distance_per_tick
         delta_distance = (left_distance + right_distance) / 2.0
-        delta_theta = (right_distance - left_distance) / self.wheel_separation
-
-        midpoint_theta = self.theta + delta_theta / 2.0
-        self.x += delta_distance * math.cos(midpoint_theta)
-        self.y += delta_distance * math.sin(midpoint_theta)
-        self.theta += delta_theta
 
         now_seconds = self.get_clock().now().nanoseconds * 1e-9
         dt = None if self.last_encoder_time is None else now_seconds - self.last_encoder_time
         self.last_encoder_time = now_seconds
 
+        if self._is_imu_fresh():
+            # Orientasi presisi dari IMU BNO055 + integrasi titik tengah pada interval kontrol (<=0.15s)
+            step_dt = min(dt, 0.15) if (dt is not None and dt > 0.0) else 0.0
+            midpoint_theta = self.theta - 0.5 * self.angular_velocity * step_dt
+        else:
+            # Fallback otomatis ke selisih encoder roda bila IMU belum aktif/terputus
+            delta_theta = (right_distance - left_distance) / self.wheel_separation
+            midpoint_theta = self.theta + delta_theta / 2.0
+            self.theta = normalize_angle(self.theta + delta_theta)
+            self.angular_velocity = 0.0 if dt is None or dt <= 0.0 else delta_theta / dt
+
+        self.x += delta_distance * math.cos(midpoint_theta)
+        self.y += delta_distance * math.sin(midpoint_theta)
+
         self.linear_velocity = 0.0 if dt is None or dt <= 0.0 else delta_distance / dt
-        self.angular_velocity = 0.0 if dt is None or dt <= 0.0 else delta_theta / dt
 
         # Rekam jejak pose ke path
         pose_stamped = PoseStamped()

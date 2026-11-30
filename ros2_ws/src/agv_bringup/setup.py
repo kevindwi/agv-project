@@ -26,6 +26,7 @@ setup(
         'console_scripts': [
             'camera_node = agv_bringup.camera_node:main',
             'serial_bridge_node = agv_bringup.serial_bridge_node:main',
+            'imu_bridge_node = agv_bringup.imu_bridge_node:main',
         ],
     },
 )

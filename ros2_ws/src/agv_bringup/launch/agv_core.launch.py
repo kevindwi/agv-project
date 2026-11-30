@@ -1,6 +1,9 @@
 import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
@@ -8,6 +11,13 @@ def generate_launch_description():
     pkg_share = get_package_share_directory("agv_bringup")
     camera_config = os.path.join(pkg_share, "config", "camera_params.yaml")
     robot_config = os.path.join(pkg_share, "config", "robot_params.yaml")
+    imu_config = os.path.join(pkg_share, "config", "imu_params.yaml")
+
+    use_imu_arg = DeclareLaunchArgument(
+        "use_imu",
+        default_value="true",
+        description="Aktifkan node pembaca IMU BNO055 pada ESP32",
+    )
 
     camera_node = Node(
         package="agv_bringup",
@@ -25,7 +35,18 @@ def generate_launch_description():
         parameters=[robot_config],
     )
 
+    imu_bridge_node = Node(
+        package="agv_bringup",
+        executable="imu_bridge_node",
+        name="imu_bridge_node",
+        output="screen",
+        parameters=[imu_config],
+        condition=IfCondition(LaunchConfiguration("use_imu")),
+    )
+
     return LaunchDescription([
+        use_imu_arg,
         camera_node,
         serial_bridge_node,
+        imu_bridge_node,
     ])

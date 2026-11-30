@@ -36,7 +36,10 @@ class TurnManeuverController:
         self.reacquire_search_angle = abs(reacquire_search_angle_rad)
 
         self.turn_direction = 0
+        self.active_turn_angle = self.turn_angle
         self.turn_start_yaw: Optional[float] = None
+        self.prev_yaw: Optional[float] = None
+        self.accumulated_yaw = 0.0
         self.turn_started_at: Optional[float] = None
         self.seek_phase = 0  # 0: searah belok, 1: sweep balik berlawanan arah
         self.seek_phase_yaw: Optional[float] = None
@@ -45,10 +48,17 @@ class TurnManeuverController:
         self.was_line_found = False
         self.reacquire_count = 0
 
-    def start_turn(self, direction: int, current_yaw: float):
+    def start_turn(
+        self, direction: int, current_yaw: float, turn_angle: Optional[float] = None
+    ):
         """Mulai manuver belok baru (+1: kiri, -1: kanan)."""
         self.turn_direction = direction
+        self.active_turn_angle = (
+            abs(turn_angle) if turn_angle is not None else self.turn_angle
+        )
         self.turn_start_yaw = current_yaw
+        self.prev_yaw = current_yaw
+        self.accumulated_yaw = 0.0
         self.turn_started_at = time.monotonic()
         self.seek_phase = 0
         self.seek_phase_yaw = None
@@ -59,7 +69,10 @@ class TurnManeuverController:
 
     def reset(self):
         """Reset state manuver."""
+        self.active_turn_angle = self.turn_angle
         self.turn_start_yaw = None
+        self.prev_yaw = None
+        self.accumulated_yaw = 0.0
         self.turn_started_at = None
         self.seek_phase = 0
         self.seek_phase_yaw = None
@@ -84,17 +97,24 @@ class TurnManeuverController:
             self.turn_started_at = now
         if self.turn_start_yaw is None:
             self.turn_start_yaw = current_yaw
+        if self.prev_yaw is None:
+            self.prev_yaw = current_yaw
 
-        if now - self.turn_started_at > self.turn_timeout:
+        if now - self.turn_started_at > max(
+            self.turn_timeout, (self.active_turn_angle / self.turn_speed) * 2.5
+        ):
             return ("TIMEOUT", 0.0)
 
         if odom_received:
-            turned = abs(angle_distance(current_yaw, self.turn_start_yaw))
+            delta = angle_distance(current_yaw, self.prev_yaw)
+            self.accumulated_yaw += self.turn_direction * delta
+            self.prev_yaw = current_yaw
+            turned = max(0.0, self.accumulated_yaw)
         else:
             turned = (now - self.turn_started_at) * self.turn_speed
 
-        min_blind_angle = max(0.95, self.turn_angle * 0.80)
-        if turned >= self.turn_angle or (turned >= min_blind_angle and line_found):
+        min_blind_angle = max(0.95, self.active_turn_angle * 0.80)
+        if turned >= self.active_turn_angle or (turned >= min_blind_angle and line_found):
             self.seek_phase = 0
             self.seek_phase_yaw = current_yaw
             self.seek_phase_started_at = now
@@ -104,7 +124,7 @@ class TurnManeuverController:
             return ("REACHED_TARGET", 0.0)
 
         if odom_received:
-            remaining = max(0.0, self.turn_angle - turned)
+            remaining = max(0.0, self.active_turn_angle - turned)
             speed = max(
                 self.min_turn_speed, min(self.turn_speed, self.yaw_kp * remaining)
             )

@@ -1,0 +1,110 @@
+@import "tailwindcss";
+@import "uplot/dist/uPlot.min.css";
+
+@theme {
+  --font-sans: "Space Grotesk", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+body {
+  background-color: #11100f;
+  color: #ffffff;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: #11100f;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2f2e2c;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #d7d1b0;
+}
+
+.dpad-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.uplot {
+  font-family: var(--font-mono);
+}
+
+.u-legend {
+  font-size: 0.7rem;
+  color: #a8a29e;
+}
+
+/* Light Theme Overrides (Warm Ivory & Stone) */
+[data-theme="light"] body {
+  background-color: #f4f1ea;
+  color: #11100f;
+}
+
+[data-theme="light"] .bg-\[\#11100F\],
+[data-theme="light"] .bg-\[\#11100F\]\/95 {
+  background-color: #f4f1ea !important;
+}
+
+[data-theme="light"] .bg-\[\#201F1E\] {
+  background-color: #ffffff !important;
+}
+
+[data-theme="light"] .bg-\[\#161514\] {
+  background-color: #f8f6f1 !important;
+}
+
+[data-theme="light"] .border-\[\#2F2E2C\],
+[data-theme="light"] .border-\[\#2F2E2C\]\/60 {
+  border-color: #dcd5c5 !important;
+}
+
+[data-theme="light"] .text-white {
+  color: #11100f !important;
+}
+
+[data-theme="light"] .text-stone-200,
+[data-theme="light"] .text-stone-300 {
+  color: #292524 !important;
+}
+
+[data-theme="light"] .text-stone-400 {
+  color: #57534e !important;
+}
+
+[data-theme="light"] .text-\[\#D7D1B0\] {
+  color: #57534e !important;
+}
+
+[data-theme="light"] .bg-\[\#D7D1B0\] {
+  background-color: #11100f !important;
+  color: #f4f1ea !important;
+}
+
+[data-theme="light"] .bg-\[\#D7D1B0\] .text-\[\#11100F\],
+[data-theme="light"] .text-\[\#11100F\].bg-\[\#D7D1B0\] {
+  color: #f4f1ea !important;
+}
+
+[data-theme="light"] .bg-red-600 {
+  color: #ffffff !important;
+}
+
+[data-theme="light"] ::-webkit-scrollbar-track {
+  background: #f4f1ea;
+}
+
+[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: #dcd5c5;
+}

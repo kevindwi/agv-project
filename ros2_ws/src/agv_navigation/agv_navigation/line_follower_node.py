@@ -52,14 +52,15 @@ class LineFollowerNode(Node):
         self.declare_parameter("debug_publish_rate_hz", 5.0)
 
         # Parameter manuver belok (Fase 4)
-        self.declare_parameter("turn_angle_rad", 1.35)
+        self.declare_parameter("turn_angle_rad", 1.25)
+        self.declare_parameter("u_turn_angle_rad", 2.75)
         self.declare_parameter("turn_speed_radps", 0.35)
         self.declare_parameter("min_turn_speed_radps", 0.12)
         self.declare_parameter("yaw_kp", 1.2)
         self.declare_parameter("seek_kp", 1.2)
-        self.declare_parameter("turn_timeout_sec", 12.0)
+        self.declare_parameter("turn_timeout_sec", 20.0)
         self.declare_parameter("reacquire_frames", 3)
-        self.declare_parameter("reacquire_error_threshold", 0.15)
+        self.declare_parameter("reacquire_error_threshold", 0.25)
         self.declare_parameter("reacquire_search_angle_rad", 0.60)
         self.declare_parameter("status_topic", "/line_follower/state")
 
@@ -73,6 +74,7 @@ class LineFollowerNode(Node):
         self.debug_publish_rate = max(
             0.0, float(self.get_parameter("debug_publish_rate_hz").value)
         )
+        self.u_turn_angle_rad = float(self.get_parameter("u_turn_angle_rad").value)
         status_topic = str(self.get_parameter("status_topic").value)
 
         # Sub-komponen modular
@@ -171,17 +173,24 @@ class LineFollowerNode(Node):
                 self.turn_ctrl.reset()
             return
 
-        if command in ("LEFT", "RIGHT", "TURN_LEFT", "TURN_RIGHT"):
-            direction = 1 if command in ("LEFT", "TURN_LEFT") else -1
-            self.turn_ctrl.start_turn(direction, self.current_yaw)
+        if command in ("LEFT", "RIGHT", "TURN_LEFT", "TURN_RIGHT", "U_TURN"):
+            is_u_turn = command == "U_TURN"
+            direction = 1 if command in ("LEFT", "TURN_LEFT", "U_TURN") else -1
+            turn_angle = self.u_turn_angle_rad if is_u_turn else None
+            self.turn_ctrl.start_turn(direction, self.current_yaw, turn_angle=turn_angle)
             self.current_linear_speed = 0.0
             self.pid.reset()
             self.mission_state = "TURN"
             self.get_logger().info(
-                f"Manuver belok {'kiri' if direction > 0 else 'kanan'} dimulai."
+                "Manuver putar balik 180° dimulai."
+                if is_u_turn
+                else f"Manuver belok {'kiri' if direction > 0 else 'kanan'} dimulai."
             )
             self._publish_status(
-                "TURNING_LEFT" if direction > 0 else "TURNING_RIGHT", force=True
+                "TURNING_U"
+                if is_u_turn
+                else ("TURNING_LEFT" if direction > 0 else "TURNING_RIGHT"),
+                force=True,
             )
             return
 

@@ -1,15 +1,18 @@
-"""State Machine Misi: mengendalikan rute AGV berdasarkan deteksi ArUco."""
+"""State Machine Misi: mengendalikan rute AGV berdasarkan deteksi ArUco dan graf topologi."""
 
 import math
+import os
 import time
 
+from ament_index_python.packages import get_package_share_directory
 from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from std_msgs.msg import String
+from std_msgs.msg import Int32, String
 
 from agv_interfaces.msg import ArucoDetection, MissionState
+from .graph_planner import TrackGraphPlanner
 from .route_manager import RouteManager
 
 
@@ -28,6 +31,11 @@ class MissionControllerNode(Node):
         self.declare_parameter("slow_distance_m", 0.70)
         self.declare_parameter("route_ids", [1, 2, 3])
         self.declare_parameter("route_actions", ["straight", "left", "stop"])
+        self.declare_parameter("topological_mode", True)
+        self.declare_parameter("initial_checkpoint", 1)
+        self.declare_parameter("initial_heading", "N")
+        self.declare_parameter("graph_config_path", "")
+        self.declare_parameter("goal_topic", "/mission/goal")
         self.declare_parameter("transit_hold_sec", 0.8)
         self.declare_parameter("detection_timeout_sec", 0.5)
         self.declare_parameter("control_topic", "/mission/control")
@@ -79,9 +87,27 @@ class MissionControllerNode(Node):
         detection_topic = str(self.get_parameter("detection_topic").value)
         line_status_topic = str(self.get_parameter("line_status_topic").value)
         odom_topic = str(self.get_parameter("odom_topic").value)
+        goal_topic = str(self.get_parameter("goal_topic").value)
+
+        # Topologi & perencana rute dinamis
+        self.topological_mode = bool(self.get_parameter("topological_mode").value)
+        self.current_checkpoint = int(self.get_parameter("initial_checkpoint").value)
+        self.current_heading = str(self.get_parameter("initial_heading").value).strip().upper()
+        self.planned_headings = []
+        self.turning_on_departure = False
+
+        graph_path = str(self.get_parameter("graph_config_path").value).strip()
+        if not graph_path:
+            graph_path = os.path.join(
+                get_package_share_directory("agv_mission"), "config", "track_graph.yaml"
+            )
+        self.planner = TrackGraphPlanner.from_yaml(graph_path) if self.topological_mode else None
 
         # State machine
-        self.state = "NAVIGATING" if self.route_mgr.route else "IDLE"
+        if self.topological_mode:
+            self.state = "IDLE"
+        else:
+            self.state = "NAVIGATING" if self.route_mgr.route else "IDLE"
         self.transit_resume_at = None
         self.line_status = ""
         self.last_state_publish = 0.0
@@ -109,10 +135,19 @@ class MissionControllerNode(Node):
         self.create_subscription(
             Odometry, odom_topic, self.odom_callback, 10
         )
+        self.create_subscription(
+            Int32, goal_topic, self.goal_callback, 10
+        )
 
         self.timer = self.create_timer(0.1, self.tick)
 
-        if self.route_mgr.route:
+        if self.topological_mode:
+            self._send_control("STOP")
+            self.get_logger().info(
+                f"Mode Topologi aktif (IDLE di CP {self.current_checkpoint}, arah '{self.current_heading}'). "
+                f"Menunggu target pada topik {goal_topic}..."
+            )
+        elif self.route_mgr.route:
             self._send_control("FOLLOW")
             self.get_logger().info(
                 f"Misi dimulai! Rute ArUco: {list(zip(self.route_mgr.route, self.route_mgr.actions))} "
@@ -120,6 +155,51 @@ class MissionControllerNode(Node):
             )
         else:
             self.get_logger().info("Route kosong; misi dalam keadaan IDLE.")
+
+    def goal_callback(self, msg: Int32):
+        if not self.topological_mode or self.planner is None:
+            self.get_logger().warning("Perintah /mission/goal diabaikan (topological_mode=false).")
+            return
+
+        if self.state not in ("IDLE", "ARRIVED"):
+            self.get_logger().warning(
+                f"Robot sedang menjalankan misi (state: {self.state}). Perintah CP {msg.data} diabaikan!"
+            )
+            return
+
+        target_id = int(msg.data)
+        if target_id == self.current_checkpoint:
+            self.get_logger().info(f"Robot sudah berada di Checkpoint {target_id}.")
+            return
+
+        plan = self.planner.plan_path(
+            self.current_checkpoint, target_id, self.current_heading
+        )
+        if plan is None or not plan.route_ids:
+            self.get_logger().error(
+                f"Tidak ditemukan jalur dari CP {self.current_checkpoint} ({self.current_heading}) ke CP {target_id}!"
+            )
+            return
+
+        self.route_mgr.set_dynamic_route(plan.route_ids, plan.route_actions)
+        self.planned_headings = list(plan.route_headings)
+        self.current_heading = plan.departure_heading
+        self.transit_resume_at = None
+
+        self.get_logger().info(
+            f"Target baru: CP {target_id} | Keberangkatan: {plan.departure_action} | "
+            f"Rute: {plan.route_ids} | Aksi: {plan.route_actions}"
+        )
+
+        if plan.departure_action in ("left", "right", "u_turn"):
+            self.turning_on_departure = True
+            self.state = "TURNING"
+            self._send_control(plan.departure_action.upper())
+        else:
+            self.turning_on_departure = False
+            self.state = "NAVIGATING"
+            self._send_control("FOLLOW")
+        self.publish_state()
 
     def odom_callback(self, msg: Odometry):
         self.current_x = msg.pose.pose.position.x
@@ -130,7 +210,7 @@ class MissionControllerNode(Node):
             self._check_creep_progress()
 
     def detection_callback(self, msg: ArucoDetection):
-        if self.state in ("ARRIVED", "ERROR", "IDLE", "CREEPING"):
+        if self.state in ("ARRIVED", "ERROR", "IDLE", "CREEPING", "TURNING"):
             return
 
         if self.route_mgr.is_completed:
@@ -211,12 +291,19 @@ class MissionControllerNode(Node):
             self._execute_checkpoint_action(marker_id, action)
 
     def _execute_checkpoint_action(self, marker_id: int, action: str):
-        self.get_logger().info(f"Checkpoint {marker_id} TERCAPAI! Aksi: {action}")
+        self.current_checkpoint = int(marker_id)
+        if self.planned_headings and self.route_mgr.route_idx < len(self.planned_headings):
+            self.current_heading = self.planned_headings[self.route_mgr.route_idx]
+
+        self.get_logger().info(
+            f"Checkpoint {marker_id} TERCAPAI (arah '{self.current_heading}')! Aksi: {action}"
+        )
         if action == "stop":
             self._arrive()
             return
 
-        if action in ("left", "right"):
+        if action in ("left", "right", "u_turn"):
+            self.turning_on_departure = False
             self.state = "TURNING"
             self._send_control(action.upper())
             self.publish_state()
@@ -237,8 +324,18 @@ class MissionControllerNode(Node):
 
         if self.state == "TURNING":
             if status == "TURN_COMPLETE":
-                self._advance_route()
+                if self.turning_on_departure:
+                    self.turning_on_departure = False
+                    self.state = "NAVIGATING"
+                    self.get_logger().info(
+                        f"Belok keberangkatan selesai! Menuju CP {self.route_mgr.current_waypoint}"
+                    )
+                    self._send_control("FOLLOW")
+                    self.publish_state()
+                else:
+                    self._advance_route()
             elif status == "TURN_FAILED":
+                self.turning_on_departure = False
                 self._fail("Garis cabang tidak berhasil ditemukan setelah belok")
         elif (
             status == "LINE_LOST"
@@ -265,12 +362,20 @@ class MissionControllerNode(Node):
         self.publish_state()
 
     def _arrive(self):
-        if self.state == "ARRIVED":
+        target_state = "IDLE" if self.topological_mode else "ARRIVED"
+        if self.state == target_state:
             return
-        self.state = "ARRIVED"
+        self.state = target_state
         self.transit_resume_at = None
         self.creep_pending_action = None
-        self.get_logger().info("Semua checkpoint selesai! Robot berhenti tepat di persimpangan.")
+        self.turning_on_departure = False
+        if self.topological_mode:
+            self.get_logger().info(
+                f"Tiba di CP {self.current_checkpoint} (arah '{self.current_heading}'). "
+                "Status IDLE, menunggu /mission/goal berikutnya."
+            )
+        else:
+            self.get_logger().info("Semua checkpoint selesai! Robot berhenti tepat di persimpangan.")
         self._send_control("STOP")
         self.publish_state()
 
@@ -306,7 +411,7 @@ class MissionControllerNode(Node):
         msg = MissionState()
         msg.state = self.state
         if self.state in ("ARRIVED", "ERROR", "IDLE"):
-            msg.current_waypoint = -1
+            msg.current_waypoint = self.current_checkpoint if self.topological_mode else -1
         else:
             msg.current_waypoint = self.route_mgr.current_waypoint
         self.state_pub.publish(msg)

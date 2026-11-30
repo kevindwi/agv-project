@@ -3,7 +3,7 @@
 import time
 from typing import List, Optional, Set, Tuple
 
-VALID_ACTIONS = ("straight", "left", "right", "stop")
+VALID_ACTIONS = ("straight", "left", "right", "u_turn", "stop")
 
 
 class RouteManager:
@@ -63,6 +63,23 @@ class RouteManager:
         self.route_idx += 1
         self.reset_candidate()
         return not self.is_completed
+
+    def set_dynamic_route(self, route_ids: List[int], route_actions: List[str]):
+        """Menyetel rute baru hasil kalkulasi path planner secara dinamis."""
+        if len(route_ids) != len(route_actions):
+            raise ValueError(
+                f"route_actions ({len(route_actions)}) != route_ids ({len(route_ids)})"
+            )
+        for idx, act in enumerate(route_actions):
+            act_clean = str(act).strip().lower()
+            if act_clean not in VALID_ACTIONS:
+                raise ValueError(f"Aksi {act_clean} pada index {idx} tidak valid.")
+
+        self.route = [int(i) for i in route_ids]
+        self.actions = [str(a).strip().lower() for a in route_actions]
+        self.route_idx = 0
+        self.visited_ids.clear()
+        self.reset_candidate()
 
     def reset_candidate(self):
         self.candidate_id = None

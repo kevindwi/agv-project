@@ -13,13 +13,14 @@ line_follower_node:
     roi_right_ratio: 0.80
     processing_fps: 15.0
     debug_publish_rate_hz: 10.0
-    # Manuver belok Fase 4 (odometri-assisted turning + LCTT + bidirectional sweep)
-    turn_angle_rad: 1.20 # ~69 derajat coarse turn sebelum LCTT mengunci garis cabang
+    # Manuver belok Fase 4 (odometri IMU BNO055 + LCTT + bidirectional sweep)
+    turn_angle_rad: 1.25 # ~72 derajat coarse turn sebelum LCTT mengunci garis cabang (90°)
+    u_turn_angle_rad: 2.75 # ~158 derajat coarse turn untuk putar balik (180°) + LCTT
     turn_speed_radps: 0.35
     min_turn_speed_radps: 0.12 # kecepatan putar minimum saat ramp-down
     yaw_kp: 1.2 # gain proporsional deselerasi yaw
     seek_kp: 1.2 # gain PID visual LCTT untuk memusatkan garis
-    turn_timeout_sec: 12.0
+    turn_timeout_sec: 20.0
     reacquire_frames: 3 # frame garis baru harus stabil di tengah sebelum kembali FOLLOW
     reacquire_error_threshold: 0.25 # toleransi posisi tengah garis di ROI
     reacquire_search_angle_rad: 0.60 # batas sweep balik bila garis terlewat (overshoot)
@@ -33,6 +34,10 @@ odometry_node:
     encoder_delta_topic: "/agv/encoder_delta"
     odom_topic: "/odom"
     path_topic: "/path"
+    use_imu: true
+    imu_topic: "/imu/data"
+    invert_imu_yaw: false # Set true jika modul BNO055 dipasang menghadap ke bawah (terbalik)
+    imu_timeout_sec: 0.5
 
 goal_follower_node:
   ros__parameters:

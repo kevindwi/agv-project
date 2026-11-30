@@ -40,9 +40,15 @@ mission_controller_node:
     center_tolerance_m: 0.05 # Toleransi perataan lateral marker (5 cm)
     slow_distance_m: 2.00 # Dibuat besar agar tidak memblokir deteksi (slow_down_on_approach=false)
     detection_timeout_sec: 1.5 # Toleran terhadap frame drop antar deteksi
-    route_ids: [1, 2, 3] # Urutan checkpoint ID marker
-    # Aksi per checkpoint: straight | left | right | stop
+    route_ids: [1, 2, 3] # Dipakai hanya jika topological_mode=false
+    # Aksi per checkpoint: straight | left | right | u_turn | stop
     route_actions: ["straight", "left", "stop"]
+
+    # Mode Navigasi Topologi Dinamis
+    topological_mode: true # Langsung IDLE menunggu perintah /mission/goal
+    initial_checkpoint: 1 # Posisi awal robot di ujung atas kiri (CP1)
+    initial_heading: "S" # Menghadap ke bawah/Selatan (menuju CP2)
+    goal_topic: "/mission/goal"
 
     transit_hold_sec: 0.8 # Jeda melambat di CP1 sebelum lanjut
     control_topic: "/mission/control"
