@@ -29,15 +29,14 @@ except ImportError:
     AGV_INTERFACES_AVAILABLE = False
 
 
-# Mapping label UI -> integer ID pada /mission/goal.
-# Catatan: CP20 (20) & CP30 (30) adalah ID marker sementara; ubah kembali jika marker fisik diganti.
+# Mapping label UI -> integer ID pada /mission/goal (sesuai track_graph.yaml).
 WAYPOINT_TO_ID: dict[str, int] = {
     "CP1": 1,
     "CP2": 2,
     "CP3": 3,
+    "CP4": 4,
     "CP5": 5,
-    "CP20": 20,
-    "CP30": 30,
+    "CP6": 6,
 }
 ID_TO_WAYPOINT: dict[int, str] = {v: k for k, v in WAYPOINT_TO_ID.items()}
 

@@ -2,11 +2,11 @@
 #
 # Penempatan 6 Checkpoint (Start di ujung atas kiri CP1 menghadap Selatan):
 #
-#   [CP1]                   [CP20]  <-- Ujung atas (CP1 = Start/Home, CP20 = Ujung atas kanan)
+#   [CP1]                   [CP4]   <-- Ujung atas (CP1 = Start/Home, CP4 = Ujung atas kanan)
 #     |                       |
 #   [CP2] ---------------- [CP3]    <-- Persimpangan tengah (T-junction)
 #     |                       |
-#   [CP5] ---------------- [CP30]   <-- Bagian bawah tersambung
+#   [CP5] ---------------- [CP6]    <-- Bagian bawah tersambung
 #
 # Format tiap edge:
 #   from_id:
@@ -34,13 +34,13 @@ track_graph:
     2:
       heading: "W"
       distance_m: 2.0
-    20:
+    4:
       heading: "N"
       distance_m: 1.5
-    30:
+    6:
       heading: "S"
       distance_m: 1.5
-  20:
+  4:
     3:
       heading: "S"
       distance_m: 1.5
@@ -48,10 +48,10 @@ track_graph:
     2:
       heading: "N"
       distance_m: 1.5
-    30:
+    6:
       heading: "E"
       distance_m: 2.0
-  30:
+  6:
     5:
       heading: "W"
       distance_m: 2.0

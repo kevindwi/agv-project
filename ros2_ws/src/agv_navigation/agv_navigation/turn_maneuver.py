@@ -15,21 +15,23 @@ class TurnManeuverController:
 
     def __init__(
         self,
-        turn_angle_rad: float = 1.35,
+        turn_angle_rad: float = 1.55,
         turn_speed_radps: float = 0.35,
         min_turn_speed_radps: float = 0.12,
         yaw_kp: float = 1.2,
-        seek_kp: float = 1.2,
-        turn_timeout_sec: float = 12.0,
-        reacquire_frames: int = 3,
-        reacquire_error_threshold: float = 0.15,
+        seek_kp: float = 0.45,
+        seek_kd: float = 0.06,
+        turn_timeout_sec: float = 20.0,
+        reacquire_frames: int = 2,
+        reacquire_error_threshold: float = 0.25,
         reacquire_search_angle_rad: float = 0.60,
     ):
         self.turn_angle = abs(turn_angle_rad)
         self.turn_speed = max(0.05, abs(turn_speed_radps))
         self.min_turn_speed = min(self.turn_speed, max(0.05, abs(min_turn_speed_radps)))
         self.yaw_kp = max(0.1, float(yaw_kp))
-        self.seek_kp = max(0.1, float(seek_kp))
+        self.seek_kp = max(0.05, float(seek_kp))
+        self.seek_kd = max(0.0, float(seek_kd))
         self.turn_timeout = max(1.0, turn_timeout_sec)
         self.reacquire_frames = max(1, reacquire_frames)
         self.reacquire_error_threshold = reacquire_error_threshold
@@ -46,6 +48,8 @@ class TurnManeuverController:
         self.seek_phase_started_at: Optional[float] = None
         self.seek_started_at: Optional[float] = None
         self.was_line_found = False
+        self.prev_seek_error: Optional[float] = None
+        self.prev_seek_time: Optional[float] = None
         self.reacquire_count = 0
 
     def start_turn(
@@ -65,6 +69,8 @@ class TurnManeuverController:
         self.seek_phase_started_at = None
         self.seek_started_at = None
         self.was_line_found = False
+        self.prev_seek_error = None
+        self.prev_seek_time = None
         self.reacquire_count = 0
 
     def reset(self):
@@ -79,6 +85,8 @@ class TurnManeuverController:
         self.seek_phase_started_at = None
         self.seek_started_at = None
         self.was_line_found = False
+        self.prev_seek_error = None
+        self.prev_seek_time = None
         self.reacquire_count = 0
 
     def update_turn(
@@ -165,6 +173,8 @@ class TurnManeuverController:
 
         if not line_found:
             self.reacquire_count = 0
+            self.prev_seek_error = None
+            self.prev_seek_time = None
             if self.was_line_found:
                 # Garis sempat terlihat lalu lepas -> mulai sweep ulang dari posisi sekarang
                 self.seek_phase = 0
@@ -196,17 +206,35 @@ class TurnManeuverController:
 
         self.was_line_found = True
 
-        # Garis terlihat -> Closed-loop visual centering (LCTT)
+        # Garis terlihat -> Closed-loop visual centering (LCTT dengan peredam PD + rem deadband)
         if abs(normalized_error) <= self.reacquire_error_threshold:
             self.reacquire_count += 1
-        else:
-            self.reacquire_count = 0
+            self.prev_seek_error = normalized_error
+            self.prev_seek_time = now
+            if self.reacquire_count >= self.reacquire_frames:
+                self.reset()
+                return ("COMPLETE", 0.0)
+            # Berhenti berputar saat sudah di dalam deadband tengah agar tidak bablas/osilasi
+            return ("SEEKING", 0.0)
 
-        if self.reacquire_count >= self.reacquire_frames:
-            self.reset()
-            return ("COMPLETE", 0.0)
+        self.reacquire_count = 0
+        d_error = 0.0
+        if (
+            self.prev_seek_error is not None
+            and self.prev_seek_time is not None
+            and (now - self.prev_seek_time) > 1e-3
+        ):
+            dt_seek = min(0.2, now - self.prev_seek_time)
+            d_error = (normalized_error - self.prev_seek_error) / dt_seek
+        self.prev_seek_error = normalized_error
+        self.prev_seek_time = now
 
-        max_seek_speed = min(abs(max_angular_speed) * 0.5, self.turn_speed)
-        angular_z = -self.seek_kp * normalized_error
-        angular_z = max(-max_seek_speed, min(max_seek_speed, angular_z))
+        max_seek_speed = min(abs(max_angular_speed) * 0.35, self.turn_speed * 0.70)
+        min_seek_speed = self.min_turn_speed * 0.85
+        p_cmd = -self.seek_kp * normalized_error
+        if abs(p_cmd) < min_seek_speed:
+            p_cmd = -math.copysign(min_seek_speed, normalized_error)
+
+        raw_cmd = p_cmd - self.seek_kd * d_error
+        angular_z = max(-max_seek_speed, min(max_seek_speed, raw_cmd))
         return ("SEEKING", angular_z)

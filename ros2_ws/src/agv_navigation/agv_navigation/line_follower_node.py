@@ -52,14 +52,15 @@ class LineFollowerNode(Node):
         self.declare_parameter("debug_publish_rate_hz", 5.0)
 
         # Parameter manuver belok (Fase 4)
-        self.declare_parameter("turn_angle_rad", 1.45)
-        self.declare_parameter("u_turn_angle_rad", 2.95)
+        self.declare_parameter("turn_angle_rad", 1.55)
+        self.declare_parameter("u_turn_angle_rad", 3.10)
         self.declare_parameter("turn_speed_radps", 0.35)
         self.declare_parameter("min_turn_speed_radps", 0.12)
         self.declare_parameter("yaw_kp", 1.2)
-        self.declare_parameter("seek_kp", 1.2)
+        self.declare_parameter("seek_kp", 0.45)
+        self.declare_parameter("seek_kd", 0.06)
         self.declare_parameter("turn_timeout_sec", 20.0)
-        self.declare_parameter("reacquire_frames", 3)
+        self.declare_parameter("reacquire_frames", 2)
         self.declare_parameter("reacquire_error_threshold", 0.25)
         self.declare_parameter("reacquire_search_angle_rad", 0.60)
         self.declare_parameter("status_topic", "/line_follower/state")
@@ -97,6 +98,7 @@ class LineFollowerNode(Node):
             ),
             yaw_kp=float(self.get_parameter("yaw_kp").value),
             seek_kp=float(self.get_parameter("seek_kp").value),
+            seek_kd=float(self.get_parameter("seek_kd").value),
             turn_timeout_sec=float(self.get_parameter("turn_timeout_sec").value),
             reacquire_frames=int(self.get_parameter("reacquire_frames").value),
             reacquire_error_threshold=float(

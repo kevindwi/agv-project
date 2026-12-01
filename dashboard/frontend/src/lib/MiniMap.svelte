@@ -111,18 +111,18 @@
     }
 
     // Track Topology:
-    // [CP1] ----------- [CP20] (top ends)
-    //   |                  |
-    // [CP2] ----------- [CP3]  (T-junction)
-    //   |                  |
-    // [CP5] ----------- [CP30] (bottom loop)
+    // [CP1] ----------- [CP4] (top ends)
+    //   |                 |
+    // [CP2] ----------- [CP3] (T-junction)
+    //   |                 |
+    // [CP5] ----------- [CP6] (bottom loop)
     const trackEdges = [
       ["CP1", "CP2"],
       ["CP2", "CP5"],
-      ["CP20", "CP3"],
-      ["CP3", "CP30"],
+      ["CP4", "CP3"],
+      ["CP3", "CP6"],
       ["CP2", "CP3"],
-      ["CP5", "CP30"],
+      ["CP5", "CP6"],
     ];
 
     const wpMap = Object.fromEntries(waypoints.map((w) => [w.id, w]));

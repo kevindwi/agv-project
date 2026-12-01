@@ -25,9 +25,9 @@
     { id: "CP1", name: "Start / Home", x: 2.2, y: 5.0, status: "DONE" },
     { id: "CP2", name: "T-Junction Kiri", x: 2.2, y: 3.0, status: "ACTIVE" },
     { id: "CP3", name: "T-Junction Kanan", x: 7.8, y: 3.0, status: "PENDING" },
-    { id: "CP20", name: "Ujung Atas Kanan", x: 7.8, y: 5.0, status: "PENDING" },
+    { id: "CP4", name: "Ujung Atas Kanan", x: 7.8, y: 5.0, status: "PENDING" },
     { id: "CP5", name: "Bawah Kiri", x: 2.2, y: 1.0, status: "PENDING" },
-    { id: "CP30", name: "Bawah Kanan", x: 7.8, y: 1.0, status: "PENDING" },
+    { id: "CP6", name: "Bawah Kanan", x: 7.8, y: 1.0, status: "PENDING" },
   ]);
 
   // Konfigurasi Dasar
