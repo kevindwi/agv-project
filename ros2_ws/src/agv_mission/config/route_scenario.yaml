@@ -36,7 +36,7 @@ mission_controller_node:
     creep_distance_m: 0.66 # Fallback jarak merayap statis bila use_dynamic_creep=false
     use_dynamic_creep: true # Hitung jarak merayap dinamis dari tvec.z * cos(pitch) + camera_offset_m
     camera_offset_m: 0.45 # Jarak fisik sumbu roda ke kamera (meter)
-    camera_pitch_deg: 45.0 # Kemiringan kamera menghadap ke bawah (derajat)
+    camera_pitch_deg: 65.0 # Kemiringan kamera menghadap ke bawah (derajat)
     center_tolerance_m: 0.05 # Toleransi perataan lateral marker (5 cm)
     slow_distance_m: 2.00 # Dibuat besar agar tidak memblokir deteksi (slow_down_on_approach=false)
     detection_timeout_sec: 1.5 # Toleran terhadap frame drop antar deteksi
@@ -55,6 +55,5 @@ mission_controller_node:
     detection_topic: "/aruco/detection"
     line_status_topic: "/line_follower/state"
     odom_topic: "/odom"
-    slow_down_on_approach: false  # Disable automatic slow phase before creep
-    creep_with_slow_speed: false  # Use normal FOLLOW speed during creep
-
+    slow_down_on_approach: false # Disable automatic slow phase before creep
+    creep_with_slow_speed: false # Use normal FOLLOW speed during creep

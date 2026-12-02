@@ -17,7 +17,7 @@ class ImuBridgeNode(Node):
     def __init__(self):
         super().__init__("imu_bridge_node")
 
-        self.declare_parameter("serial_port", "/dev/ttyUSB1")
+        self.declare_parameter("serial_port", "/dev/ttyACM0")
         self.declare_parameter("baud_rate", 115200)
         self.declare_parameter("imu_topic", "/imu/data")
         self.declare_parameter("frame_id", "base_link")
@@ -56,9 +56,7 @@ class ImuBridgeNode(Node):
                 f"Terhubung ke ESP32-S3 IMU pada {chosen} @ {self.baud_rate}"
             )
         except OSError as e:
-            self.get_logger().warn(
-                f"Belum dapat membuka port IMU {chosen}: {e}"
-            )
+            self.get_logger().warn(f"Belum dapat membuka port IMU {chosen}: {e}")
             self._serial = None
 
     def timer_callback(self):
@@ -128,27 +126,45 @@ class ImuBridgeNode(Node):
         msg.orientation.z = qz
         msg.orientation.w = qw
         msg.orientation_covariance = [
-            0.001, 0.0, 0.0,
-            0.0, 0.001, 0.0,
-            0.0, 0.0, 0.001,
+            0.001,
+            0.0,
+            0.0,
+            0.0,
+            0.001,
+            0.0,
+            0.0,
+            0.0,
+            0.001,
         ]
 
         msg.angular_velocity.x = gx
         msg.angular_velocity.y = gy
         msg.angular_velocity.z = gz
         msg.angular_velocity_covariance = [
-            0.002, 0.0, 0.0,
-            0.0, 0.002, 0.0,
-            0.0, 0.0, 0.002,
+            0.002,
+            0.0,
+            0.0,
+            0.0,
+            0.002,
+            0.0,
+            0.0,
+            0.0,
+            0.002,
         ]
 
         msg.linear_acceleration.x = ax
         msg.linear_acceleration.y = ay
         msg.linear_acceleration.z = az
         msg.linear_acceleration_covariance = [
-            0.04, 0.0, 0.0,
-            0.0, 0.04, 0.0,
-            0.0, 0.0, 0.04,
+            0.04,
+            0.0,
+            0.0,
+            0.0,
+            0.04,
+            0.0,
+            0.0,
+            0.0,
+            0.04,
         ]
 
         self.imu_pub.publish(msg)

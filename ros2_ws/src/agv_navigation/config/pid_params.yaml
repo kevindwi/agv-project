@@ -3,7 +3,7 @@ line_follower_node:
     kp: 0.4
     ki: 0.0
     kd: 0.06
-    linear_speed: 0.18
+    linear_speed: 0.5
     slow_speed: 0.05
     max_acceleration: 0.10
     max_angular_speed: 1.0
@@ -16,8 +16,8 @@ line_follower_node:
     # Manuver belok Fase 4 (odometri IMU BNO055 + LCTT + bidirectional sweep)
     turn_angle_rad: 1.55 # ~89 derajat coarse turn sebelum LCTT mengunci garis cabang (90°)
     u_turn_angle_rad: 3.10 # ~178 derajat coarse turn untuk putar balik (180°) + LCTT
-    turn_speed_radps: 0.35
-    min_turn_speed_radps: 0.12 # kecepatan putar minimum saat ramp-down
+    turn_speed_radps: 0.45
+    min_turn_speed_radps: 0.22 # kecepatan putar minimum saat ramp-down
     yaw_kp: 1.2 # gain proporsional deselerasi yaw
     seek_kp: 0.45 # gain proporsional visual LCTT (diturunkan dari 1.2 agar bebas osilasi)
     seek_kd: 0.06 # gain derivatif peredam visual LCTT
