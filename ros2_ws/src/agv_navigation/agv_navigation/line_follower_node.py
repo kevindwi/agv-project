@@ -115,8 +115,9 @@ class LineFollowerNode(Node):
         cv2.setNumThreads(1)
 
         # State navigasi
-        self.mission_state = "FOLLOW"  # FOLLOW, SLOW, STOP, TURN, SEEK_LINE
+        self.mission_state = "STOP"  # FOLLOW, SLOW, STOP, TURN, SEEK_LINE
         self.current_linear_speed = 0.0
+        self._stopped_published = False
         self.lost_frames = 0
         self.max_lost_frames = 8
         self.last_twist = Twist()
@@ -165,17 +166,22 @@ class LineFollowerNode(Node):
 
     def mission_callback(self, msg: String):
         command = msg.data.strip().upper()
-        if command in ("FOLLOW", "SLOW", "STOP"):
+        if command in ("FOLLOW", "SLOW", "STOP", "ABORT"):
             prev_state = self.mission_state
-            self.mission_state = command
-            if command in ("FOLLOW", "SLOW") and prev_state not in ("FOLLOW", "SLOW"):
-                self.pid.reset()
-            if command == "STOP":
+            target_state = "STOP" if command == "ABORT" else command
+            self.mission_state = target_state
+            if target_state in ("FOLLOW", "SLOW"):
+                self._stopped_published = False
+                if prev_state not in ("FOLLOW", "SLOW"):
+                    self.pid.reset()
+            if target_state == "STOP":
                 self.current_linear_speed = 0.0
                 self.turn_ctrl.reset()
+                self._stopped_published = False
             return
 
         if command in ("LEFT", "RIGHT", "TURN_LEFT", "TURN_RIGHT", "U_TURN"):
+            self._stopped_published = False
             is_u_turn = command == "U_TURN"
             direction = 1 if command in ("LEFT", "TURN_LEFT", "U_TURN") else -1
             turn_angle = self.u_turn_angle_rad if is_u_turn else None
@@ -218,9 +224,11 @@ class LineFollowerNode(Node):
         self._update_linear_speed(dt)
         if self.mission_state == "STOP" and self.current_linear_speed <= 0.005:
             self.current_linear_speed = 0.0
-            self.cmd_vel_pub.publish(Twist())
-            self.pid.reset()
-            self._publish_status("STOPPED")
+            if not self._stopped_published:
+                self.cmd_vel_pub.publish(Twist())
+                self._stopped_published = True
+                self.pid.reset()
+                self._publish_status("STOPPED")
             return
 
         try:

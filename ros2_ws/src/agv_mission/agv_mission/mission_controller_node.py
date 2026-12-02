@@ -138,6 +138,9 @@ class MissionControllerNode(Node):
         self.create_subscription(
             Int32, goal_topic, self.goal_callback, 10
         )
+        self.create_subscription(
+            String, control_topic, self.control_callback, 10
+        )
 
         self.timer = self.create_timer(0.1, self.tick)
 
@@ -386,6 +389,26 @@ class MissionControllerNode(Node):
         self.state = "ERROR"
         self.transit_resume_at = None
         self.creep_pending_action = None
+        self._send_control("STOP")
+        self.publish_state()
+
+    def control_callback(self, msg: String):
+        cmd = msg.data.strip().upper()
+        if cmd == "ABORT":
+            self._abort_mission()
+
+    def _abort_mission(self):
+        if self.state == "IDLE":
+            self._send_control("STOP")
+            return
+        self.state = "IDLE"
+        self.route_mgr.set_dynamic_route([], [])
+        self.planned_headings = []
+        self.transit_resume_at = None
+        self.creep_pending_action = None
+        self.creep_pending_marker_id = None
+        self.turning_on_departure = False
+        self.get_logger().warning("Misi dibatalkan (ABORT). Status kembali ke IDLE.")
         self._send_control("STOP")
         self.publish_state()
 

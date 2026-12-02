@@ -266,7 +266,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                     state.target_angular_vel = 0.0
                     state.linear_vel = 0.0
                     state.angular_vel = 0.0
-                    ros_bridge.send_mission_control("STOP")
+                    ros_bridge.send_mission_control("ABORT")
                     ros_bridge.send_cmd_vel(0.0, 0.0)
                     await broadcast(make_log("ERROR", "EMERGENCY STOP DIAKTIFKAN! Semua motor dihentikan."))
                 else:
@@ -283,7 +283,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                         state.target_angular_vel = 0.0
                         state.linear_vel = 0.0
                         state.angular_vel = 0.0
-                        ros_bridge.send_mission_control("STOP")
+                        ros_bridge.send_mission_control("ABORT")
                         ros_bridge.send_cmd_vel(0.0, 0.0)
                     await broadcast(make_log("INFO", f"Mode operasi diubah ke {new_mode}."))
 
