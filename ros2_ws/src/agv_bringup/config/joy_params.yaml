@@ -1,0 +1,15 @@
+joy_node:
+  ros__parameters:
+    device_id: 0
+    deadzone: 0.12
+    autorepeat_rate: 20.0
+    coalesce_interval_ms: 20
+
+joy_teleop_node:
+  ros__parameters:
+    joy_topic: "/joy"
+    cmd_vel_topic: "/cmd_vel"
+    mission_control_topic: "/mission/control"
+    max_linear_speed: 0.30
+    normal_speed_ratio: 0.65
+    max_angular_speed: 1.20
