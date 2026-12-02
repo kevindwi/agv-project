@@ -12,6 +12,7 @@ try:
     from nav_msgs.msg import Odometry
     from rclpy.executors import MultiThreadedExecutor
     from rclpy.node import Node
+    from sensor_msgs.msg import Joy
     from std_msgs.msg import Int32, Int64MultiArray, String
 
     try:
@@ -68,6 +69,8 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
         self.line_state = ""
         self._last_aruco_id: int | None = None
         self._last_aruco_ts = 0.0
+        self._prev_joy_buttons: list[int] = []
+        self._joy_deadman_active = False
 
         # Publishers (hanya memakai topik yang sudah ada di ros2_ws)
         self.cmd_vel_pub = self.create_publisher(Twist, "/cmd_vel", 10)
@@ -78,6 +81,7 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
         self.create_subscription(Odometry, "/odom", self._on_odom, 10)
         self.create_subscription(Int64MultiArray, "/agv/encoder_delta", self._on_encoder, 10)
         self.create_subscription(String, "/line_follower/state", self._on_line_state, 10)
+        self.create_subscription(Joy, "/joy", self._on_joy, 10)
 
         if AGV_INTERFACES_AVAILABLE and MissionState is not None:
             self.create_subscription(MissionState, "/mission/state", self._on_mission_state, 10)
@@ -144,6 +148,62 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
                 self._last_aruco_ts = now
         if should_log:
             self._emit_log("INFO", f"[ArUco] Marker ID {marker_id} terdeteksi ({dist:.2f} m)")
+
+    def _on_joy(self, msg: Any) -> None:
+        """Terjemahkan input gamepad Rexus Asta GX150 V2 (XInput) ke antrean event Dashboard."""
+        buttons = [int(b) for b in msg.buttons]
+        axes = [float(a) for a in msg.axes]
+
+        def pressed(idx: int) -> bool:
+            cur = buttons[idx] if idx < len(buttons) else 0
+            prv = self._prev_joy_buttons[idx] if idx < len(self._prev_joy_buttons) else 0
+            return cur == 1 and prv == 0
+
+        if pressed(1):  # Tombol B -> E-STOP
+            self._events.put({"type": "gamepad_action", "action": "estop_on"})
+        elif pressed(2):  # Tombol X -> Lepas E-STOP
+            self._events.put({"type": "gamepad_action", "action": "estop_off"})
+        elif pressed(3):  # Tombol Y -> Mode AUTO
+            self._events.put({"type": "gamepad_action", "action": "mode_auto"})
+        elif pressed(6):  # Tombol Back -> Mode IDLE
+            self._events.put({"type": "gamepad_action", "action": "mode_idle"})
+        elif pressed(7):  # Tombol Start -> Mode MANUAL
+            self._events.put({"type": "gamepad_action", "action": "mode_manual"})
+
+        lb = (buttons[4] == 1) if len(buttons) > 4 else False
+        rb = (buttons[5] == 1) if len(buttons) > 5 else False
+        deadman = lb or rb
+
+        if deadman:
+            lin_axis = axes[1] if len(axes) > 1 else 0.0
+            ang_axis = axes[0] if len(axes) > 0 else 0.0
+            if abs(lin_axis) < 0.05 and len(axes) > 7:
+                lin_axis = axes[7]
+            if abs(ang_axis) < 0.05 and len(axes) > 6:
+                ang_axis = axes[6]
+            self._joy_deadman_active = True
+            self._events.put(
+                {
+                    "type": "gamepad_vel",
+                    "active": True,
+                    "turbo": rb,
+                    "lin_norm": lin_axis,
+                    "ang_norm": ang_axis,
+                }
+            )
+        elif self._joy_deadman_active:
+            self._joy_deadman_active = False
+            self._events.put(
+                {
+                    "type": "gamepad_vel",
+                    "active": False,
+                    "turbo": False,
+                    "lin_norm": 0.0,
+                    "ang_norm": 0.0,
+                }
+            )
+
+        self._prev_joy_buttons = buttons
 
     def snapshot(self) -> dict[str, Any]:
         now = time.monotonic()

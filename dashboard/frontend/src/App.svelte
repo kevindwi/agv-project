@@ -1,10 +1,7 @@
 <script>
   import { onMount, onDestroy } from "svelte";
   import { createAgvSocket } from "./lib/ws.js";
-  // import UPlotChart from "./lib/UPlotChart.svelte";
   import MiniMap from "./lib/MiniMap.svelte";
-
-  const MAX_POINTS = 100;
 
   let connStatus = $state("OFFLINE"); // ONLINE | CONNECTING | OFFLINE
   let latencyMs = $state(null);
@@ -15,7 +12,8 @@
   let missionState = $state("IDLE");
   let failsafeTriggered = $state(false);
   let activeCommand = $state("STOP");
-  let theme = $state("dark");
+  let theme = $state("light");
+  let mapExpanded = $state(false);
 
   let speed = $state({ linear: 0, angular: 0, rpm_left: 0, rpm_right: 0 });
   let pose = $state({ x: 2.2, y: 5.0, heading: 270, active_waypoint: "CP2" });
@@ -45,9 +43,6 @@
     node_ip: "192.168.1.50:8000",
   });
 
-  // Buffer data untuk uPlot: [timestamps, linear_speed, avg_rpm]
-  let chartData = $state([[], [], []]);
-
   // Live Event / Error Log
   let logFilter = $state("ALL");
   let logs = $state([
@@ -76,9 +71,15 @@
   let rightRpmPct = $derived(
     Math.min(100, Math.round((Math.abs(speed.rpm_right) / 180) * 100)),
   );
+  let angularPct = $derived(
+    Math.min(100, Math.round((Math.abs(speed.angular) / 1.5) * 100)),
+  );
 
   let manualUnlocked = $derived(
     connStatus === "ONLINE" && !estop && mode === "MANUAL",
+  );
+  let failsafeAlert = $derived(
+    failsafeTriggered || estop || connStatus !== "ONLINE",
   );
 
   let socket = null;
@@ -101,13 +102,6 @@
         stopManualHeartbeat();
       }
     }, 120);
-  }
-
-  function appendChartPoint(ts, linear, avgRpm) {
-    const nextTs = [...chartData[0], ts].slice(-MAX_POINTS);
-    const nextLin = [...chartData[1], linear].slice(-MAX_POINTS);
-    const nextRpm = [...chartData[2], avgRpm].slice(-MAX_POINTS);
-    chartData = [nextTs, nextLin, nextRpm];
   }
 
   function pushLog(entry) {
@@ -229,7 +223,16 @@
       return;
     }
     if (
-      ["w", "s", "a", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)
+      [
+        "w",
+        "s",
+        "a",
+        "d",
+        "arrowup",
+        "arrowdown",
+        "arrowleft",
+        "arrowright",
+      ].includes(key)
     ) {
       e.preventDefault();
       if (pressedKeys.has(key)) return;
@@ -252,16 +255,19 @@
     }
   }
 
+  function applyTheme(nextTheme) {
+    theme = nextTheme;
+    document.documentElement.classList.toggle("dark", nextTheme === "dark");
+    localStorage.setItem("agv_theme", nextTheme);
+  }
+
   function toggleTheme() {
-    theme = theme === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", theme);
-    localStorage.setItem("agv_theme", theme);
+    applyTheme(theme === "dark" ? "light" : "dark");
   }
 
   onMount(() => {
-    const savedTheme = localStorage.getItem("agv_theme") || "dark";
-    theme = savedTheme;
-    document.documentElement.setAttribute("data-theme", savedTheme);
+    const savedTheme = localStorage.getItem("agv_theme") || "light";
+    applyTheme(savedTheme);
 
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
@@ -282,7 +288,8 @@
         rpi = t.rpi;
         if (t.pose?.active_waypoint) {
           waypoints = waypoints.map((w) => {
-            if (w.id === t.pose.active_waypoint) return { ...w, status: "ACTIVE" };
+            if (w.id === t.pose.active_waypoint)
+              return { ...w, status: "ACTIVE" };
             if (w.status === "ACTIVE") return { ...w, status: "PENDING" };
             return w;
           });
@@ -290,9 +297,6 @@
         if (t.config && !showConfig) {
           config = { ...config, ...t.config };
         }
-        const avgRpm =
-          Math.round(((t.speed.rpm_left + t.speed.rpm_right) / 2) * 10) / 10;
-        appendChartPoint(t.ts, t.speed.linear, avgRpm);
       },
     });
   });
@@ -306,143 +310,729 @@
   });
 </script>
 
-<div class="min-h-screen bg-[#11100F] text-white flex flex-col">
-  <!-- 1. TOP HEADER BAR -->
-  <header
-    class="sticky top-0 z-30 bg-[#11100F]/95 backdrop-blur-md border-b border-[#2F2E2C]"
+<!-- TOP HEADER BAR -->
+<header
+  class="sticky top-0 z-30 bg-[#F3F3F1]/95 dark:bg-[#111111]/95 backdrop-blur-md border-b border-[#E6E6E2] dark:border-[#262626] transition-colors"
+>
+  <div
+    class="max-w-[1640px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3"
   >
-    <div
-      class="max-w-[1680px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3"
-    >
-      <!-- Left: Brand Title + Status Koneksi & Heartbeat + Fail-safe Timeout -->
-      <div class="flex flex-wrap items-center gap-3 sm:gap-4">
-        <div class="flex items-center gap-2.5">
-          <div>
-            <h1
-              class="text-base sm:text-lg font-bold tracking-tight text-white leading-tight"
-            >
-              AGV Control &amp; Telemetry
-            </h1>
-          </div>
-        </div>
-
-        <div class="hidden md:block h-5 w-[1px] bg-[#2F2E2C]"></div>
-
-        <!-- Status Koneksi & Heartbeat -->
-        <div
-          title="Status koneksi WebSocket Laptop ↔ RPi 5"
-          class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#201F1E] border border-[#2F2E2C] text-[11px] font-mono"
-        >
-          <span
-            class="w-2 h-2 rounded-full {connStatus === 'ONLINE'
-              ? 'bg-emerald-400 animate-pulse'
-              : connStatus === 'CONNECTING'
-                ? 'bg-amber-400 animate-pulse'
-                : 'bg-red-500'}"
-          ></span>
-          <span class="font-semibold text-white">{connStatus}</span>
-          <span class="text-stone-500">|</span>
-          <span class="text-[#D7D1B0] tabular-nums">
-            {latencyMs !== null ? `${latencyMs} ms` : "-- ms"}
-          </span>
-          <span class="text-stone-500">|</span>
-          <span class="text-stone-400">{rosActive ? "ROS2" : "SIM"}</span>
-        </div>
-
-        <!-- Fail-safe Timeout Pill Badge -->
-        <div
-          class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-mono font-medium {failsafeTriggered
-            ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-            : 'bg-[#201F1E] border-[#2F2E2C] text-stone-300'}"
-        >
-          <span
-            class="w-1.5 h-1.5 rounded-full {failsafeTriggered
-              ? 'bg-amber-400'
-              : 'bg-emerald-400'}"
-          ></span>
-          <span>
-            Watchdog: <strong>{config.failsafe_timeout_ms}</strong> ms
-          </span>
-          <span class="opacity-50">&middot;</span>
-          <span>{failsafeTriggered ? "TRIGGERED" : "OK"}</span>
+    <!-- Left: Brand Identity + Connection & Heartbeat -->
+    <div class="flex flex-wrap items-center gap-3 sm:gap-4">
+      <div class="flex items-center gap-2.5">
+        <div>
+          <h1 class="text-sm sm:text-[15px] font-semibold tracking-tight leading-tight">
+            AGV Control &amp; Telemetry
+          </h1>
         </div>
       </div>
 
-      <!-- Right: Mode Operasi + Konfigurasi Dasar + Tombol Emergency Stop -->
-      <div class="flex flex-wrap items-center gap-2.5">
-        <!-- Mode Operasi Segmented Selector -->
-        <div
-          class="inline-flex p-1 rounded-full bg-[#201F1E] border border-[#2F2E2C]"
-          role="group"
-          aria-label="Mode Operasi"
+      <div class="hidden md:block h-5 w-[1px] bg-[#E6E6E2] dark:bg-[#262626]"></div>
+
+      <!-- Status Koneksi & Heartbeat -->
+      <div
+        title="Status koneksi WebSocket Laptop ↔ RPi 5"
+        class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white dark:bg-[#1C1C1C] border border-[#E6E6E2] dark:border-[#282828] text-[11px] font-mono transition-colors"
+      >
+        <span
+          class="w-2 h-2 rounded-full {connStatus === 'ONLINE'
+            ? 'bg-[#1F8A5B] dark:bg-[#22A06B] animate-pulse'
+            : connStatus === 'CONNECTING'
+              ? 'bg-[#C97A16] animate-pulse'
+              : 'bg-[#D94336]'}"
+        ></span>
+        <span
+          class="font-semibold {connStatus === 'ONLINE'
+            ? 'text-[#1F8A5B] dark:text-[#22A06B]'
+            : connStatus === 'CONNECTING'
+              ? 'text-[#C97A16]'
+              : 'text-[#D94336]'}"
         >
-          {#each ["IDLE", "MANUAL", "AUTO"] as m}
+          {connStatus}
+        </span>
+        <span class="text-[#D0D0CC] dark:text-[#3A3A38]">|</span>
+        <span class="text-[#141413] dark:text-[#F2F2F0] tabular-nums">
+          {latencyMs !== null ? `${latencyMs} ms` : "-- ms"}
+        </span>
+      </div>
+
+      <!-- Fail-safe Timeout (samping Heartbeat) -->
+      <div
+        title="Status Fail-safe Watchdog Timeout"
+        class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-[11px] font-mono transition-colors {failsafeAlert
+          ? 'bg-[#FEF5E7] dark:bg-[#3A2810] border-[#FDE68A] dark:border-[#63441B] text-[#C97A16] dark:text-[#F5B969]'
+          : 'bg-white dark:bg-[#1C1C1C] border-[#E6E6E2] dark:border-[#282828] text-[#141413] dark:text-[#F2F2F0]'}"
+      >
+        <span
+          class="w-1.5 h-1.5 rounded-full {failsafeAlert
+            ? 'bg-[#C97A16]'
+            : 'bg-[#1F8A5B] dark:bg-[#22A06B]'}"
+        ></span>
+        <span>
+          Fail-safe: <strong class="tabular-nums">{config.failsafe_timeout_ms}</strong> ms
+        </span>
+        <span class="opacity-40">|</span>
+        <span class="font-semibold">
+          {failsafeTriggered ? "TRIGGERED" : failsafeAlert ? "LOCKED" : "ARMED"}
+        </span>
+      </div>
+    </div>
+
+    <!-- Right: Mode Operasi + Theme Toggle + Konfigurasi + E-Stop -->
+    <div class="flex flex-wrap items-center gap-2">
+      <!-- Mode Operasi Segmented Control -->
+      <div
+        class="inline-flex p-0.5 rounded-xl bg-[#E6E6E2]/80 dark:bg-[#1C1C1C] border border-[#E6E6E2] dark:border-[#282828]"
+        role="group"
+        aria-label="Mode Operasi"
+      >
+        {#each ["IDLE", "MANUAL", "AUTO"] as m}
+          <button
+            type="button"
+            onclick={() => setMode(m)}
+            class="px-3 py-1.5 rounded-[10px] text-[11px] font-mono transition-all {mode ===
+            m
+              ? 'font-semibold bg-[#181818] dark:bg-[#F2F2F0] text-white dark:text-[#111111] shadow-xs'
+              : 'font-medium text-[#6E6E6A] dark:text-[#8A8A86] hover:text-[#141413] dark:hover:text-white'}"
+          >
+            {m}
+          </button>
+        {/each}
+      </div>
+
+      <!-- Theme Toggle (Light / Dark) -->
+      <button
+        onclick={toggleTheme}
+        type="button"
+        title={theme === "dark" ? "Ubah ke Light Mode" : "Ubah ke Dark Mode"}
+        aria-label="Toggle Light/Dark Theme"
+        class="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-white dark:bg-[#1C1C1C] hover:bg-[#F7F7F5] dark:hover:bg-[#252525] border border-[#E6E6E2] dark:border-[#282828] text-[#141413] dark:text-[#F2F2F0] transition-colors"
+      >
+        {#if theme === "light"}
+          <svg
+            class="w-4 h-4"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            stroke-width="1.9"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"
+            />
+          </svg>
+        {:else}
+          <svg
+            class="w-4 h-4"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            stroke-width="1.9"
+          >
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"
+            />
+          </svg>
+        {/if}
+      </button>
+
+      <!-- Konfigurasi Dasar Button -->
+      <button
+        onclick={openConfigModal}
+        type="button"
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-[#1C1C1C] hover:bg-[#F7F7F5] dark:hover:bg-[#252525] border border-[#E6E6E2] dark:border-[#282828] text-xs font-medium text-[#141413] dark:text-[#F2F2F0] transition-colors"
+      >
+        <svg
+          class="w-3.5 h-3.5 text-[#6E6E6A] dark:text-[#8A8A86]"
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          stroke-width="2"
+        >
+          <path
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+          />
+          <path
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+          />
+        </svg>
+        <span>Konfigurasi</span>
+      </button>
+
+      <!-- Tombol Emergency Stop (E-Stop) -->
+      <button
+        onclick={toggleEstop}
+        type="button"
+        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-mono text-[11px] font-semibold tracking-wide transition-all shadow-xs {estop
+          ? 'bg-[#181818] dark:bg-[#F2F2F0] hover:opacity-90 text-white dark:text-[#111111]'
+          : 'bg-[#D94336] hover:bg-[#c2382c] text-white'}"
+      >
+        <svg
+          class="w-3.5 h-3.5 {estop ? 'text-[#D94336]' : 'text-white'}"
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          stroke-width="2.4"
+        >
+          <path
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+          />
+        </svg>
+        <span>{estop ? "RELEASE E-STOP" : "EMERGENCY STOP"}</span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<!-- SLIM REFINED E-STOP ALERT STRIP -->
+{#if estop}
+  <div class="max-w-[1640px] w-full mx-auto px-4 sm:px-6 pt-3.5">
+    <div
+      class="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-xl bg-[#FCECEB] dark:bg-[#3A1614] border border-[#F5C6C2] dark:border-[#632622] text-[#9E2A20] dark:text-[#F5B5B0] text-xs"
+    >
+      <div class="flex items-center gap-2.5">
+        <span class="w-2 h-2 rounded-full bg-[#D94336] animate-ping shrink-0"></span>
+        <span>
+          <strong class="font-mono font-semibold">EMERGENCY STOP AKTIF</strong> —
+          Semua aktuator motor terkunci pada 0 RPM. Tekan
+          <strong class="font-mono">RELEASE E-STOP</strong> untuk melanjutkan operasi.
+        </span>
+      </div>
+      <span class="font-mono text-[10px] uppercase tracking-wider opacity-80">
+        Safety Interlock
+      </span>
+    </div>
+  </div>
+{/if}
+
+<!-- MAIN ASYMMETRIC WORKSPACE -->
+<main
+  class="flex-1 max-w-[1640px] w-full mx-auto px-4 sm:px-6 py-4 grid grid-cols-1 xl:grid-cols-12 gap-4 items-start"
+>
+  <!-- LEFT / HERO AREA (8 cols on xl, expandable to 12 cols) -->
+  <section
+    class="space-y-4 transition-all duration-200 {mapExpanded
+      ? 'xl:col-span-12'
+      : 'xl:col-span-8'}"
+  >
+    <!-- HERO MINI-MAP CARD -->
+    <MiniMap
+      {pose}
+      {waypoints}
+      {estop}
+      darkMode={theme === "dark"}
+      expanded={mapExpanded}
+      onToggleExpand={() => (mapExpanded = !mapExpanded)}
+      onSelectWaypoint={selectWaypoint}
+    />
+
+    <!-- BELOW MINI-MAP: 2-COLUMN ROW (Status Waypoint + Live Event & Error Log) -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <!-- Status Waypoint List -->
+      <div
+        class="rounded-2xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#262626] p-4 sm:p-5 transition-colors"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+          <div>
+            <h2 class="text-sm font-semibold tracking-tight">Status Waypoint</h2>
+            <p class="text-[11px] text-[#6E6E6A] dark:text-[#8A8A86]">
+              Klik waypoint untuk memilih target navigasi
+            </p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span
+              class="px-2.5 py-1 rounded-lg bg-[#F7F7F5] dark:bg-[#1C1C1C] border border-[#E6E6E2] dark:border-[#282828] font-mono text-[11px] text-[#6E6E6A] dark:text-[#8A8A86]"
+            >
+              {missionState}
+            </span>
+            <span
+              class="px-2.5 py-1 rounded-lg bg-[#F7F7F5] dark:bg-[#1C1C1C] border border-[#E6E6E2] dark:border-[#282828] font-mono text-[11px] font-semibold"
+            >
+              {pose.active_waypoint}
+            </span>
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          {#each waypoints as wp}
+            {@const dist = Math.hypot(wp.x - pose.x, wp.y - pose.y).toFixed(2)}
+            {@const isSelected = wp.id === pose.active_waypoint}
             <button
               type="button"
-              onclick={() => setMode(m)}
-              class="px-3.5 py-1 rounded-full text-xs font-mono transition-all {mode ===
-              m
-                ? 'font-bold bg-[#D7D1B0] text-[#11100F]'
-                : 'font-medium text-stone-400 hover:text-white'}"
+              onclick={() => selectWaypoint(wp.id)}
+              class="w-full text-left p-2.5 rounded-xl border transition-all flex items-center justify-between gap-2 {isSelected
+                ? 'bg-[#F7F7F5] dark:bg-[#1C1C1C] border-[#141413]/30 dark:border-[#F2F2F0]/30'
+                : 'bg-white dark:bg-[#151515] border-[#E6E6E2] dark:border-[#262626] hover:bg-[#F7F7F5] dark:hover:bg-[#1C1C1C]'}"
             >
-              {m}
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="font-mono text-xs font-semibold">{wp.id}</span>
+                  <span class="text-xs font-medium truncate">{wp.name}</span>
+                </div>
+                <div
+                  class="mt-0.5 font-mono text-[10px] text-[#6E6E6A] dark:text-[#8A8A86] tabular-nums"
+                >
+                  X:{wp.x.toFixed(1)}m, Y:{wp.y.toFixed(1)}m &middot; {dist}m
+                </div>
+              </div>
+              <div class="shrink-0">
+                <span
+                  class="px-2 py-0.5 rounded-md font-mono text-[10px] {wp.status ===
+                  'DONE'
+                    ? 'bg-[#EAF6F0] dark:bg-[#132F23] text-[#1F8A5B] dark:text-[#22A06B] font-semibold'
+                    : wp.status === 'ACTIVE'
+                      ? 'bg-[#181818] dark:bg-[#F2F2F0] text-white dark:text-[#111111] font-semibold'
+                      : 'bg-[#E6E6E2]/70 dark:bg-[#262626] text-[#6E6E6A] dark:text-[#8A8A86] font-medium'}"
+                >
+                  {wp.status}
+                </span>
+              </div>
             </button>
           {/each}
         </div>
+      </div>
 
-        <!-- Theme Toggle (Light / Dark) -->
-        <button
-          onclick={toggleTheme}
-          type="button"
-          title={theme === "dark"
-            ? "Ganti ke Light Mode"
-            : "Ganti ke Dark Mode"}
-          aria-label="Toggle Light/Dark Theme"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#201F1E] hover:bg-[#2F2E2C] border border-[#2F2E2C] text-xs font-medium text-stone-200 transition-colors"
-        >
-          {#if theme === "dark"}
-            <!-- Sun Icon -->
-            <svg
-              class="w-3.5 h-3.5 text-[#D7D1B0]"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              stroke-width="2"
+      <!-- Live Event & Error Log -->
+      <div
+        class="rounded-2xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#262626] p-4 sm:p-5 flex flex-col transition-colors"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+          <h2 class="text-sm font-semibold tracking-tight">
+            Live Event &amp; Error Log
+          </h2>
+          <div
+            class="inline-flex items-center gap-1"
+            role="group"
+            aria-label="Filter Log"
+          >
+            {#each ["ALL", "INFO", "WARN", "ERROR"] as lvl}
+              <button
+                type="button"
+                onclick={() => (logFilter = lvl)}
+                class="px-2 py-0.5 rounded-md text-[10px] font-mono transition-colors {logFilter ===
+                lvl
+                  ? 'font-semibold bg-[#181818] dark:bg-[#F2F2F0] text-white dark:text-[#111111]'
+                  : 'font-medium bg-[#F7F7F5] dark:bg-[#1C1C1C] text-[#6E6E6A] dark:text-[#8A8A86] hover:text-[#141413] dark:hover:text-white'}"
+              >
+                {lvl}
+              </button>
+            {/each}
+          </div>
+        </div>
+
+        <div class="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+          {#if filteredLogs.length === 0}
+            <div
+              class="py-8 text-center text-xs text-[#6E6E6A] dark:text-[#8A8A86]"
             >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"
-              />
-            </svg>
-            <span class="hidden sm:inline">Light</span>
+              Tidak ada log untuk filter [{logFilter}]
+            </div>
           {:else}
-            <!-- Moon Icon -->
-            <svg
-              class="w-3.5 h-3.5 text-[#D7D1B0]"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"
-              />
-            </svg>
-            <span class="hidden sm:inline">Dark</span>
+            {#each filteredLogs as entry}
+              <div
+                class="p-2.5 rounded-xl bg-[#F7F7F5] dark:bg-[#1C1C1C] border border-[#E6E6E2]/70 dark:border-[#282828] flex items-start justify-between gap-2.5"
+              >
+                <div class="space-y-1 min-w-0">
+                  <span
+                    class="inline-block px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold {entry.level ===
+                    'ERROR'
+                      ? 'bg-[#FCECEB] dark:bg-[#3A1614] text-[#D94336] dark:text-[#F5B5B0]'
+                      : entry.level === 'WARN'
+                        ? 'bg-[#FEF5E7] dark:bg-[#3A2810] text-[#C97A16] dark:text-[#F5B969]'
+                        : 'bg-[#EAF6F0] dark:bg-[#132F23] text-[#1F8A5B] dark:text-[#22A06B]'}"
+                  >
+                    {entry.level}
+                  </span>
+                  <p
+                    class="text-xs text-[#141413] dark:text-[#F2F2F0] leading-snug break-words"
+                  >
+                    {entry.message}
+                  </p>
+                </div>
+                <span
+                  class="font-mono text-[10px] text-[#6E6E6A] dark:text-[#8A8A86] tabular-nums shrink-0 mt-0.5"
+                >
+                  {formatTime(entry.ts)}
+                </span>
+              </div>
+            {/each}
           {/if}
-        </button>
+        </div>
+      </div>
+    </div>
+  </section>
 
-        <!-- Konfigurasi Dasar Button -->
+  <!-- RIGHT TELEMETRY & CONTROL PANEL (4 cols on xl) -->
+  <aside
+    class="space-y-4 {mapExpanded ? 'xl:col-span-12' : 'xl:col-span-4'}"
+  >
+    <div
+      class="rounded-2xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#262626] p-4 sm:p-5 space-y-4 transition-colors"
+    >
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold tracking-tight">
+          Telemetri &amp; Kendali
+        </h2>
+        <span
+          class="font-mono text-[11px] text-[#6E6E6A] dark:text-[#8A8A86] tabular-nums"
+        >
+          {config.telemetry_hz} Hz
+        </span>
+      </div>
+
+      <!-- Compact 2-Card KPI Grid -->
+      <div class="grid grid-cols-2 gap-3">
+        <!-- Kecepatan Linear -->
+        <div
+          class="p-3.5 rounded-xl bg-[#F7F7F5] dark:bg-[#1C1C1C] border border-[#E6E6E2]/80 dark:border-[#282828] flex flex-col justify-between"
+        >
+          <span
+            class="text-[11px] font-medium text-[#6E6E6A] dark:text-[#8A8A86]"
+          >
+            Kecepatan Linear
+          </span>
+          <div
+            class="mt-2 font-mono text-2xl font-semibold tracking-tight tabular-nums"
+          >
+            <span>{speed.linear.toFixed(2)}</span>
+            <span
+              class="text-xs font-normal text-[#6E6E6A] dark:text-[#8A8A86]"
+            >
+              m/s
+            </span>
+          </div>
+          <div
+            class="mt-2 flex items-center justify-between text-[11px] font-mono text-[#6E6E6A] dark:text-[#8A8A86] tabular-nums"
+          >
+            <span>Max {config.max_speed.toFixed(1)} m/s</span>
+          </div>
+          <div
+            class="mt-2 w-full h-1 rounded-full bg-[#E6E6E2] dark:bg-[#2A2A2A] overflow-hidden"
+          >
+            <div
+              class="h-full rounded-full bg-[#1F8A5B] dark:bg-[#22A06B] transition-all duration-150"
+              style="width: {linearPct}%;"
+            ></div>
+          </div>
+        </div>
+
+        <!-- Kecepatan Angular -->
+        <div
+          class="p-3.5 rounded-xl bg-[#F7F7F5] dark:bg-[#1C1C1C] border border-[#E6E6E2]/80 dark:border-[#282828] flex flex-col justify-between"
+        >
+          <span
+            class="text-[11px] font-medium text-[#6E6E6A] dark:text-[#8A8A86]"
+          >
+            Kecepatan Angular
+          </span>
+          <div
+            class="mt-2 font-mono text-2xl font-semibold tracking-tight tabular-nums"
+          >
+            <span>{speed.angular.toFixed(2)}</span>
+            <span
+              class="text-xs font-normal text-[#6E6E6A] dark:text-[#8A8A86]"
+            >
+              rad/s
+            </span>
+          </div>
+          <div
+            class="mt-2 flex items-center justify-between text-[11px] font-mono text-[#6E6E6A] dark:text-[#8A8A86] tabular-nums"
+          >
+            <span>Heading {pose.heading.toFixed(1)}°</span>
+          </div>
+          <div
+            class="mt-2 w-full h-1 rounded-full bg-[#E6E6E2] dark:bg-[#2A2A2A] overflow-hidden"
+          >
+            <div
+              class="h-full rounded-full bg-[#141413] dark:bg-[#F2F2F0] transition-all duration-150"
+              style="width: {angularPct}%;"
+            ></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Kecepatan Motor (L / R) Card -->
+      <div
+        class="p-4 rounded-xl bg-[#F7F7F5] dark:bg-[#1C1C1C] border border-[#E6E6E2]/80 dark:border-[#282828] space-y-3"
+      >
+        <div class="flex items-center justify-between">
+          <span
+            class="text-xs font-medium text-[#6E6E6A] dark:text-[#8A8A86]"
+          >
+            Kecepatan Motor (L / R)
+          </span>
+          <span class="font-mono text-[10px] text-[#6E6E6A] dark:text-[#8A8A86]">
+            RPM
+          </span>
+        </div>
+
+        <!-- Left Motor -->
+        <div class="space-y-1.5">
+          <div class="flex items-baseline justify-between text-xs">
+            <span class="text-[#6E6E6A] dark:text-[#8A8A86]">
+              Motor Kiri (L)
+            </span>
+            <span class="font-mono font-semibold tabular-nums">
+              {speed.rpm_left}
+              <span
+                class="text-[10px] font-normal text-[#6E6E6A] dark:text-[#8A8A86]"
+              >
+                RPM
+              </span>
+            </span>
+          </div>
+          <div
+            class="w-full h-1.5 rounded-full bg-[#E6E6E2] dark:bg-[#2A2A2A] overflow-hidden"
+          >
+            <div
+              class="h-full rounded-full bg-[#141413] dark:bg-[#F2F2F0] transition-all duration-150"
+              style="width: {leftRpmPct}%;"
+            ></div>
+          </div>
+        </div>
+
+        <!-- Right Motor -->
+        <div class="space-y-1.5">
+          <div class="flex items-baseline justify-between text-xs">
+            <span class="text-[#6E6E6A] dark:text-[#8A8A86]">
+              Motor Kanan (R)
+            </span>
+            <span class="font-mono font-semibold tabular-nums">
+              {speed.rpm_right}
+              <span
+                class="text-[10px] font-normal text-[#6E6E6A] dark:text-[#8A8A86]"
+              >
+                RPM
+              </span>
+            </span>
+          </div>
+          <div
+            class="w-full h-1.5 rounded-full bg-[#E6E6E2] dark:bg-[#2A2A2A] overflow-hidden"
+          >
+            <div
+              class="h-full rounded-full bg-[#141413] dark:bg-[#F2F2F0] transition-all duration-150"
+              style="width: {rightRpmPct}%;"
+            ></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Kontrol Manual (Clean Minimalist D-Pad) -->
+      <div
+        class="p-4 rounded-xl bg-[#F7F7F5] dark:bg-[#1C1C1C] border border-[#E6E6E2]/80 dark:border-[#282828]"
+      >
+        <div class="flex items-center justify-between mb-3.5">
+          <div>
+            <h3 class="text-xs font-semibold">Kontrol Manual</h3>
+            <p class="text-[11px] text-[#6E6E6A] dark:text-[#8A8A86]">
+              {#if connStatus !== "ONLINE"}
+                Koneksi ke RPi 5 terputus
+              {:else if estop}
+                Terkunci &middot; E-Stop Aktif
+              {:else if mode !== "MANUAL"}
+                {mode === "AUTO" ? "Navigasi otonom aktif" : "Mode standby (IDLE)"}
+              {:else}
+                Perintah aktif: {activeCommand}
+              {/if}
+            </p>
+          </div>
+          <span
+            class="px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold {connStatus !==
+              'ONLINE' || estop
+              ? 'bg-[#FCECEB] dark:bg-[#3A1614] text-[#D94336] dark:text-[#F5B5B0]'
+              : mode !== 'MANUAL'
+                ? 'bg-[#E6E6E2] dark:bg-[#262626] text-[#141413] dark:text-[#F2F2F0]'
+                : 'bg-[#EAF6F0] dark:bg-[#132F23] text-[#1F8A5B] dark:text-[#22A06B]'}"
+          >
+            {#if connStatus !== "ONLINE"}
+              OFFLINE
+            {:else if estop}
+              LOCKED
+            {:else if mode !== "MANUAL"}
+              {mode}
+            {:else}
+              READY
+            {/if}
+          </span>
+        </div>
+
+        <div class="flex justify-center py-1">
+          <div class="grid grid-cols-3 gap-2 w-[204px]">
+            <div></div>
+            <button
+              type="button"
+              aria-label="Maju"
+              disabled={!manualUnlocked}
+              onmousedown={() => setDriveCommand("UP")}
+              onmouseup={() => setDriveCommand("STOP")}
+              onmouseleave={() =>
+                activeCommand === "UP" && setDriveCommand("STOP")}
+              ontouchstart={(e) => {
+                e.preventDefault();
+                setDriveCommand("UP");
+              }}
+              ontouchend={() => setDriveCommand("STOP")}
+              class="dpad-btn h-12 rounded-xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#2C2C2C] hover:border-[#141413] dark:hover:border-[#F2F2F0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center transition-all shadow-2xs"
+            >
+              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                <path
+                  fill-rule="evenodd"
+                  d="M10 3a.75.75 0 01.55.24l3.25 3.5a.75.75 0 11-1.1 1.02L10 4.852 7.3 7.76a.75.75 0 01-1.1-1.02l3.25-3.5A.75.75 0 0110 3z"
+                  clip-rule="evenodd"
+                />
+              </svg>
+              <span
+                class="font-mono text-[9px] text-[#6E6E6A] dark:text-[#8A8A86]"
+              >
+                W
+              </span>
+            </button>
+            <div></div>
+
+            <button
+              type="button"
+              aria-label="Belok Kiri"
+              disabled={!manualUnlocked}
+              onmousedown={() => setDriveCommand("LEFT")}
+              onmouseup={() => setDriveCommand("STOP")}
+              onmouseleave={() =>
+                activeCommand === "LEFT" && setDriveCommand("STOP")}
+              ontouchstart={(e) => {
+                e.preventDefault();
+                setDriveCommand("LEFT");
+              }}
+              ontouchend={() => setDriveCommand("STOP")}
+              class="dpad-btn h-12 rounded-xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#2C2C2C] hover:border-[#141413] dark:hover:border-[#F2F2F0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center transition-all shadow-2xs"
+            >
+              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                <path
+                  fill-rule="evenodd"
+                  d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z"
+                  clip-rule="evenodd"
+                />
+              </svg>
+              <span
+                class="font-mono text-[9px] text-[#6E6E6A] dark:text-[#8A8A86]"
+              >
+                A
+              </span>
+            </button>
+
+            <button
+              type="button"
+              aria-label="Stop"
+              onclick={() => setDriveCommand("STOP")}
+              class="dpad-btn h-12 rounded-xl bg-[#FCECEB] dark:bg-[#3A1614] border border-[#F5C6C2] dark:border-[#632622] hover:bg-[#D94336] hover:text-white text-[#D94336] dark:text-[#F5B5B0] font-mono text-[10px] font-bold tracking-wider flex items-center justify-center transition-all"
+            >
+              STOP
+            </button>
+
+            <button
+              type="button"
+              aria-label="Belok Kanan"
+              disabled={!manualUnlocked}
+              onmousedown={() => setDriveCommand("RIGHT")}
+              onmouseup={() => setDriveCommand("STOP")}
+              onmouseleave={() =>
+                activeCommand === "RIGHT" && setDriveCommand("STOP")}
+              ontouchstart={(e) => {
+                e.preventDefault();
+                setDriveCommand("RIGHT");
+              }}
+              ontouchend={() => setDriveCommand("STOP")}
+              class="dpad-btn h-12 rounded-xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#2C2C2C] hover:border-[#141413] dark:hover:border-[#F2F2F0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center transition-all shadow-2xs"
+            >
+              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                <path
+                  fill-rule="evenodd"
+                  d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
+                  clip-rule="evenodd"
+                />
+              </svg>
+              <span
+                class="font-mono text-[9px] text-[#6E6E6A] dark:text-[#8A8A86]"
+              >
+                D
+              </span>
+            </button>
+
+            <div></div>
+            <button
+              type="button"
+              aria-label="Mundur"
+              disabled={!manualUnlocked}
+              onmousedown={() => setDriveCommand("DOWN")}
+              onmouseup={() => setDriveCommand("STOP")}
+              onmouseleave={() =>
+                activeCommand === "DOWN" && setDriveCommand("STOP")}
+              ontouchstart={(e) => {
+                e.preventDefault();
+                setDriveCommand("DOWN");
+              }}
+              ontouchend={() => setDriveCommand("STOP")}
+              class="dpad-btn h-12 rounded-xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#2C2C2C] hover:border-[#141413] dark:hover:border-[#F2F2F0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center transition-all shadow-2xs"
+            >
+              <span
+                class="font-mono text-[9px] text-[#6E6E6A] dark:text-[#8A8A86]"
+              >
+                S
+              </span>
+              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                <path
+                  fill-rule="evenodd"
+                  d="M10 17a.75.75 0 01-.55-.24l-3.25-3.5a.75.75 0 111.1-1.02L10 15.148l2.7-2.908a.75.75 0 111.1 1.02l-3.25 3.5A.75.75 0 0110 17z"
+                  clip-rule="evenodd"
+                />
+              </svg>
+            </button>
+            <div></div>
+          </div>
+        </div>
+
+        <p
+          class="mt-3 text-center text-[10px] font-mono text-[#6E6E6A] dark:text-[#8A8A86]"
+        >
+          Gunakan tombol panah / WASD &middot; Spasi untuk STOP
+        </p>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<!-- KONFIGURASI DASAR MODAL -->
+{#if showConfig}
+  <div
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 dark:bg-black/75 backdrop-blur-xs p-4"
+  >
+    <div
+      class="w-full max-w-md rounded-2xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#262626] shadow-2xl overflow-hidden"
+    >
+      <div
+        class="px-5 py-4 border-b border-[#E6E6E2] dark:border-[#262626] flex items-center justify-between"
+      >
+        <div>
+          <h3 class="text-sm font-semibold">Konfigurasi Dasar</h3>
+          <p class="text-[11px] text-[#6E6E6A] dark:text-[#8A8A86] mt-0.5">
+            Parameter kecepatan, fail-safe &amp; koneksi Raspberry Pi 5
+          </p>
+        </div>
         <button
-          onclick={openConfigModal}
+          onclick={() => (showConfig = false)}
           type="button"
-          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#201F1E] hover:bg-[#2F2E2C] border border-[#2F2E2C] text-xs font-medium text-stone-200 transition-colors"
+          aria-label="Tutup"
+          class="p-1.5 rounded-lg text-[#6E6E6A] hover:bg-[#F7F7F5] dark:hover:bg-[#1C1C1C] transition-colors"
         >
           <svg
-            class="w-3.5 h-3.5 text-[#D7D1B0]"
+            class="w-4 h-4"
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"
@@ -451,610 +1041,100 @@
             <path
               stroke-linecap="round"
               stroke-linejoin="round"
-              d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-            />
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+              d="M6 18L18 6M6 6l12 12"
             />
           </svg>
-          <span>Konfigurasi Dasar</span>
         </button>
+      </div>
 
-        <!-- Tombol Emergency Stop (E-Stop) -->
+      <div class="p-5 space-y-3.5 text-xs">
+        <div>
+          <label
+            for="inputMaxSpeed"
+            class="block font-medium text-[#141413] dark:text-[#F2F2F0] mb-1.5"
+          >
+            Batas Kecepatan Maksimal (m/s)
+          </label>
+          <input
+            id="inputMaxSpeed"
+            type="number"
+            step="0.1"
+            min="0.2"
+            max="3.0"
+            bind:value={draftConfig.max_speed}
+            class="w-full px-3 py-2 rounded-xl bg-[#F7F7F5] dark:bg-[#1C1C1C] border border-[#E6E6E2] dark:border-[#282828] font-mono focus:outline-none focus:border-[#141413] dark:focus:border-[#F2F2F0]"
+          />
+        </div>
+        <div>
+          <label
+            for="inputWatchdog"
+            class="block font-medium text-[#141413] dark:text-[#F2F2F0] mb-1.5"
+          >
+            Watchdog Timeout (ms)
+          </label>
+          <input
+            id="inputWatchdog"
+            type="number"
+            step="50"
+            min="100"
+            max="5000"
+            bind:value={draftConfig.failsafe_timeout_ms}
+            class="w-full px-3 py-2 rounded-xl bg-[#F7F7F5] dark:bg-[#1C1C1C] border border-[#E6E6E2] dark:border-[#282828] font-mono focus:outline-none focus:border-[#141413] dark:focus:border-[#F2F2F0]"
+          />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label
+              for="inputNodeIp"
+              class="block font-medium text-[#141413] dark:text-[#F2F2F0] mb-1.5"
+            >
+              RPi 5 IP / Port
+            </label>
+            <input
+              id="inputNodeIp"
+              type="text"
+              bind:value={draftConfig.node_ip}
+              class="w-full px-3 py-2 rounded-xl bg-[#F7F7F5] dark:bg-[#1C1C1C] border border-[#E6E6E2] dark:border-[#282828] font-mono focus:outline-none focus:border-[#141413] dark:focus:border-[#F2F2F0]"
+            />
+          </div>
+          <div>
+            <label
+              for="inputTelemetryRate"
+              class="block font-medium text-[#141413] dark:text-[#F2F2F0] mb-1.5"
+            >
+              Telemetry Rate (Hz)
+            </label>
+            <input
+              id="inputTelemetryRate"
+              type="number"
+              step="5"
+              min="5"
+              max="50"
+              bind:value={draftConfig.telemetry_hz}
+              class="w-full px-3 py-2 rounded-xl bg-[#F7F7F5] dark:bg-[#1C1C1C] border border-[#E6E6E2] dark:border-[#282828] font-mono focus:outline-none focus:border-[#141413] dark:focus:border-[#F2F2F0]"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div
+        class="px-5 py-3.5 bg-[#F7F7F5] dark:bg-[#1C1C1C] border-t border-[#E6E6E2] dark:border-[#262626] flex justify-end gap-2"
+      >
         <button
-          onclick={toggleEstop}
+          onclick={() => (showConfig = false)}
           type="button"
-          class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full font-mono text-xs font-bold tracking-wide transition-all {estop
-            ? 'bg-[#D7D1B0] hover:bg-[#e5dfc0] text-[#11100F]'
-            : 'bg-red-600 hover:bg-red-500 text-white shadow-lg shadow-red-600/20'}"
+          class="px-3.5 py-1.5 rounded-xl border border-[#E6E6E2] dark:border-[#282828] text-xs font-medium hover:bg-white dark:hover:bg-[#242424] transition-colors"
         >
-          <svg
-            class="w-3.5 h-3.5"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            stroke-width="2.4"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-            />
-          </svg>
-          <span>{estop ? "RELEASE E-STOP" : "E-STOP"}</span>
+          Batal
+        </button>
+        <button
+          onclick={saveConfig}
+          type="button"
+          class="px-3.5 py-1.5 rounded-xl bg-[#181818] dark:bg-[#F2F2F0] text-white dark:text-[#111111] text-xs font-semibold hover:opacity-90 transition-opacity"
+        >
+          Simpan
         </button>
       </div>
     </div>
-  </header>
-
-  <!-- EMERGENCY STOP WARNING BANNER -->
-  {#if estop}
-    <div class="max-w-[1680px] w-full mx-auto px-4 sm:px-6 pt-4">
-      <div
-        class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-200 text-xs"
-      >
-        <div class="flex items-center gap-2.5">
-          <span class="w-2 h-2 rounded-full bg-red-500 animate-ping"></span>
-          <span>
-            <strong class="font-mono text-red-400">EMERGENCY STOP AKTIF</strong>
-            — Semua aktuator motor terkunci pada 0 RPM. Tekan
-            <strong class="font-mono text-[#D7D1B0]">"RELEASE E-STOP"</strong> untuk
-            melanjutkan.
-          </span>
-        </div>
-        <span
-          class="font-mono text-[10px] uppercase tracking-wider text-red-400"
-        >
-          Fail-safe Interlock
-        </span>
-      </div>
-    </div>
-  {/if}
-
-  <!-- MAIN WORKSPACE: LEFT TELEMETRY & LOGS (4 cols) | RIGHT HERO MINI-MAP & WAYPOINTS (8 cols) -->
-  <main
-    class="flex-1 max-w-[1680px] w-full mx-auto px-4 sm:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start"
-  >
-    <!-- 2. LEFT COLUMN (4 of 12 cols) -->
-    <aside class="lg:col-span-4 space-y-4">
-      <!-- DATA SENSOR & AKTUATOR + KONTROL MANUAL -->
-      <div class="rounded-2xl bg-[#201F1E] border border-[#2F2E2C] p-5">
-        <div class="flex items-center justify-between mb-4">
-          <div>
-            <h2 class="text-base font-semibold tracking-tight text-white">
-              Data Sensor &amp; Aktuator
-            </h2>
-            <p class="text-[11px] text-stone-400">
-              Kecepatan linear, angular &amp; RPM motor penggerak
-            </p>
-          </div>
-          <span class="font-mono text-[11px] text-[#D7D1B0] tabular-nums">
-            {config.telemetry_hz} Hz
-          </span>
-        </div>
-
-        <!-- Linear & Angular Velocity with Bar Gauges -->
-        <div class="space-y-3.5 mb-5">
-          <!-- Linear Velocity -->
-          <div class="p-3.5 rounded-xl bg-[#161514] border border-[#2F2E2C]">
-            <div class="flex items-baseline justify-between mb-1.5">
-              <span class="text-xs text-stone-400">Kecepatan Linear</span>
-              <span class="font-mono text-[11px] text-stone-500 tabular-nums">
-                Max {config.max_speed.toFixed(1)} m/s
-              </span>
-            </div>
-            <div class="flex items-baseline justify-between mb-2">
-              <div
-                class="font-mono text-2xl font-bold text-[#D7D1B0] tabular-nums"
-              >
-                <span>{speed.linear.toFixed(2)}</span>
-                <span class="text-xs font-normal text-stone-400">m/s</span>
-              </div>
-              <span class="font-mono text-xs text-stone-300 tabular-nums">
-                Angular: <strong class="text-white">
-                  {speed.angular.toFixed(2)}
-                </strong> rad/s
-              </span>
-            </div>
-            <div class="w-full h-1.5 rounded-full bg-[#11100F] overflow-hidden">
-              <div
-                class="h-full rounded-full bg-[#D7D1B0] transition-all duration-150"
-                style="width: {linearPct}%;"
-              ></div>
-            </div>
-          </div>
-
-          <!-- Left & Right Motor RPM with Bar Gauges -->
-          <div class="grid grid-cols-2 gap-3">
-            <div class="p-3.5 rounded-xl bg-[#161514] border border-[#2F2E2C]">
-              <div
-                class="flex items-center justify-between text-[11px] text-stone-400 mb-1"
-              >
-                <span>Motor Kiri (L)</span>
-                <span class="font-mono text-[10px] text-stone-500">M1</span>
-              </div>
-              <div
-                class="font-mono text-xl font-bold text-white tabular-nums mb-2"
-              >
-                <span>{speed.rpm_left}</span>
-                <span class="text-[11px] font-normal text-stone-400">RPM</span>
-              </div>
-              <div
-                class="w-full h-1.5 rounded-full bg-[#11100F] overflow-hidden"
-              >
-                <div
-                  class="h-full rounded-full bg-[#D7D1B0] transition-all duration-150"
-                  style="width: {leftRpmPct}%;"
-                ></div>
-              </div>
-            </div>
-
-            <div class="p-3.5 rounded-xl bg-[#161514] border border-[#2F2E2C]">
-              <div
-                class="flex items-center justify-between text-[11px] text-stone-400 mb-1"
-              >
-                <span>Motor Kanan (R)</span>
-                <span class="font-mono text-[10px] text-stone-500">M2</span>
-              </div>
-              <div
-                class="font-mono text-xl font-bold text-white tabular-nums mb-2"
-              >
-                <span>{speed.rpm_right}</span>
-                <span class="text-[11px] font-normal text-stone-400">RPM</span>
-              </div>
-              <div
-                class="w-full h-1.5 rounded-full bg-[#11100F] overflow-hidden"
-              >
-                <div
-                  class="h-full rounded-full bg-[#D7D1B0] transition-all duration-150"
-                  style="width: {rightRpmPct}%;"
-                ></div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Compact Manual Control D-Pad -->
-        <div class="pt-4 border-t border-[#2F2E2C]">
-          <div class="flex items-center justify-between mb-3">
-            <div>
-              <h3 class="text-xs font-semibold text-white">
-                Kontrol Manual (D-Pad / WASD)
-              </h3>
-              <p class="text-[11px] text-stone-400">
-                Status: {manualUnlocked ? activeCommand : "Terkunci"}
-              </p>
-            </div>
-            <span
-              class="px-2.5 py-0.5 rounded-full border font-mono text-[10px] {estop
-                ? 'bg-red-500/15 border-red-500/30 text-red-300'
-                : manualUnlocked
-                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                  : 'bg-[#161514] border-[#2F2E2C] text-stone-400'}"
-            >
-              {estop
-                ? "E-Stop Aktif"
-                : manualUnlocked
-                  ? "Siap"
-                  : `Mode ${mode}`}
-            </span>
-          </div>
-
-          <div class="flex justify-center py-1">
-            <div class="grid grid-cols-3 gap-2 w-[198px]">
-              <div></div>
-              <button
-                type="button"
-                aria-label="Maju"
-                disabled={!manualUnlocked}
-                onmousedown={() => setDriveCommand("UP")}
-                onmouseup={() => setDriveCommand("STOP")}
-                onmouseleave={() =>
-                  activeCommand === "UP" && setDriveCommand("STOP")}
-                ontouchstart={(e) => {
-                  e.preventDefault();
-                  setDriveCommand("UP");
-                }}
-                ontouchend={() => setDriveCommand("STOP")}
-                class="dpad-btn h-12 rounded-xl bg-[#11100F] border border-[#2F2E2C] hover:border-[#D7D1B0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center text-white transition-all"
-              >
-                <svg
-                  class="w-4 h-4 text-[#D7D1B0]"
-                  fill="currentColor"
-                  viewBox="0 0 20 20"
-                >
-                  <path
-                    fill-rule="evenodd"
-                    d="M10 3a.75.75 0 01.55.24l3.25 3.5a.75.75 0 11-1.1 1.02L10 4.852 7.3 7.76a.75.75 0 01-1.1-1.02l3.25-3.5A.75.75 0 0110 3z"
-                    clip-rule="evenodd"
-                  />
-                </svg>
-                <span class="font-mono text-[9px] text-stone-500">W</span>
-              </button>
-              <div></div>
-
-              <button
-                type="button"
-                aria-label="Belok Kiri"
-                disabled={!manualUnlocked}
-                onmousedown={() => setDriveCommand("LEFT")}
-                onmouseup={() => setDriveCommand("STOP")}
-                onmouseleave={() =>
-                  activeCommand === "LEFT" && setDriveCommand("STOP")}
-                ontouchstart={(e) => {
-                  e.preventDefault();
-                  setDriveCommand("LEFT");
-                }}
-                ontouchend={() => setDriveCommand("STOP")}
-                class="dpad-btn h-12 rounded-xl bg-[#11100F] border border-[#2F2E2C] hover:border-[#D7D1B0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center text-white transition-all"
-              >
-                <svg
-                  class="w-4 h-4 text-[#D7D1B0]"
-                  fill="currentColor"
-                  viewBox="0 0 20 20"
-                >
-                  <path
-                    fill-rule="evenodd"
-                    d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z"
-                    clip-rule="evenodd"
-                  />
-                </svg>
-                <span class="font-mono text-[9px] text-stone-500">A</span>
-              </button>
-
-              <button
-                type="button"
-                aria-label="Stop"
-                onclick={() => setDriveCommand("STOP")}
-                class="dpad-btn h-12 rounded-xl bg-red-500/15 border border-red-500/40 hover:bg-red-500/25 text-red-300 font-mono text-[10px] font-bold tracking-wider flex items-center justify-center transition-all"
-              >
-                STOP
-              </button>
-
-              <button
-                type="button"
-                aria-label="Belok Kanan"
-                disabled={!manualUnlocked}
-                onmousedown={() => setDriveCommand("RIGHT")}
-                onmouseup={() => setDriveCommand("STOP")}
-                onmouseleave={() =>
-                  activeCommand === "RIGHT" && setDriveCommand("STOP")}
-                ontouchstart={(e) => {
-                  e.preventDefault();
-                  setDriveCommand("RIGHT");
-                }}
-                ontouchend={() => setDriveCommand("STOP")}
-                class="dpad-btn h-12 rounded-xl bg-[#11100F] border border-[#2F2E2C] hover:border-[#D7D1B0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center text-white transition-all"
-              >
-                <svg
-                  class="w-4 h-4 text-[#D7D1B0]"
-                  fill="currentColor"
-                  viewBox="0 0 20 20"
-                >
-                  <path
-                    fill-rule="evenodd"
-                    d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
-                    clip-rule="evenodd"
-                  />
-                </svg>
-                <span class="font-mono text-[9px] text-stone-500">D</span>
-              </button>
-
-              <div></div>
-              <button
-                type="button"
-                aria-label="Mundur"
-                disabled={!manualUnlocked}
-                onmousedown={() => setDriveCommand("DOWN")}
-                onmouseup={() => setDriveCommand("STOP")}
-                onmouseleave={() =>
-                  activeCommand === "DOWN" && setDriveCommand("STOP")}
-                ontouchstart={(e) => {
-                  e.preventDefault();
-                  setDriveCommand("DOWN");
-                }}
-                ontouchend={() => setDriveCommand("STOP")}
-                class="dpad-btn h-12 rounded-xl bg-[#11100F] border border-[#2F2E2C] hover:border-[#D7D1B0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center text-white transition-all"
-              >
-                <span class="font-mono text-[9px] text-stone-500">S</span>
-                <svg
-                  class="w-4 h-4 text-[#D7D1B0]"
-                  fill="currentColor"
-                  viewBox="0 0 20 20"
-                >
-                  <path
-                    fill-rule="evenodd"
-                    d="M10 17a.75.75 0 01-.55-.24l-3.25-3.5a.75.75 0 111.1-1.02L10 15.148l2.7-2.908a.75.75 0 111.1 1.02l-3.25 3.5A.75.75 0 0110 17z"
-                    clip-rule="evenodd"
-                  />
-                </svg>
-              </button>
-              <div></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- LIVE EVENT / ERROR LOG -->
-      <div
-        class="rounded-2xl bg-[#201F1E] border border-[#2F2E2C] p-5 flex flex-col"
-      >
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h2 class="text-base font-semibold tracking-tight text-white">
-            Live Event &amp; Error Log
-          </h2>
-          <div
-            class="flex items-center gap-1"
-            role="group"
-            aria-label="Filter Log"
-          >
-            {#each ["ALL", "INFO", "WARN", "ERROR"] as lvl}
-              <button
-                type="button"
-                onclick={() => (logFilter = lvl)}
-                class="px-2.5 py-1 rounded-full text-[10px] font-mono transition-colors {logFilter ===
-                lvl
-                  ? 'font-bold bg-[#D7D1B0] text-[#11100F]'
-                  : 'font-medium bg-[#161514] text-stone-400 hover:text-white border border-[#2F2E2C]'}"
-              >
-                {lvl}
-              </button>
-            {/each}
-          </div>
-        </div>
-
-        <div
-          class="space-y-2 max-h-[235px] overflow-y-auto pr-1 font-mono text-xs"
-        >
-          {#if filteredLogs.length === 0}
-            <div class="py-6 text-center text-stone-500 text-xs">
-              Tidak ada log untuk filter [{logFilter}]
-            </div>
-          {:else}
-            {#each filteredLogs as entry}
-              <div
-                class="p-3 rounded-xl bg-[#161514] border border-[#2F2E2C] space-y-1"
-              >
-                <div class="flex items-center justify-between">
-                  <span
-                    class="px-2 py-0.5 rounded-full border text-[10px] font-bold {entry.level ===
-                    'ERROR'
-                      ? 'bg-red-500/15 text-red-300 border-red-500/30'
-                      : entry.level === 'WARN'
-                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                        : 'bg-[#D7D1B0]/15 text-[#D7D1B0] border-[#D7D1B0]/30'}"
-                  >
-                    {entry.level}
-                  </span>
-                  <span class="text-[11px] text-stone-400 tabular-nums">
-                    {formatTime(entry.ts)}
-                  </span>
-                </div>
-                <p class="text-stone-200 leading-relaxed">{entry.message}</p>
-              </div>
-            {/each}
-          {/if}
-        </div>
-      </div>
-    </aside>
-
-    <!-- 3. RIGHT HERO SECTION (8 of 12 cols): MINI-MAP & STATUS WAYPOINT -->
-    <section class="lg:col-span-8 space-y-4">
-      <MiniMap {pose} {waypoints} onSelectWaypoint={selectWaypoint} />
-
-      <!-- STATUS WAYPOINT TABLE -->
-      <div class="rounded-2xl bg-[#201F1E] border border-[#2F2E2C] p-5">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
-          <div>
-            <h2 class="text-base font-semibold tracking-tight text-white">
-              Status Waypoint
-            </h2>
-            <p class="text-[11px] text-stone-400">
-              Klik baris waypoint untuk mengatur target navigasi AGV
-            </p>
-          </div>
-          <div class="flex items-center gap-2">
-            <span
-              class="px-3 py-1 rounded-full border border-[#2F2E2C] bg-[#161514] text-stone-300 font-mono text-xs"
-            >
-              Mission: {missionState}
-            </span>
-            <span
-              class="px-3 py-1 rounded-full bg-[#D7D1B0] text-[#11100F] font-mono text-xs font-bold"
-            >
-              Target: {pose.active_waypoint}
-            </span>
-          </div>
-        </div>
-
-        <div class="overflow-x-auto">
-          <table class="w-full text-left border-collapse">
-            <thead>
-              <tr
-                class="border-b border-[#2F2E2C] text-[11px] font-mono uppercase tracking-wider text-stone-400"
-              >
-                <th class="py-2.5 px-3 font-medium">Waypoint</th>
-                <th class="py-2.5 px-3 font-medium">Lokasi / Stasiun</th>
-                <th class="py-2.5 px-3 font-medium">Koordinat</th>
-                <th class="py-2.5 px-3 font-medium">Jarak</th>
-                <th class="py-2.5 px-3 font-medium text-right">Status</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-[#2F2E2C]/60 text-xs">
-              {#each waypoints as wp}
-                {@const dist = Math.hypot(wp.x - pose.x, wp.y - pose.y).toFixed(
-                  2,
-                )}
-                {@const isTarget = wp.id === pose.active_waypoint}
-                <tr
-                  onclick={() => selectWaypoint(wp.id)}
-                  class="cursor-pointer transition-colors {isTarget
-                    ? 'bg-[#D7D1B0]/10 hover:bg-[#D7D1B0]/15'
-                    : 'hover:bg-[#161514]'}"
-                >
-                  <td class="py-2.5 px-3 font-mono font-bold text-white">
-                    {wp.id}
-                  </td>
-                  <td class="py-2.5 px-3 text-stone-200">{wp.name}</td>
-                  <td class="py-2.5 px-3 font-mono text-stone-400 tabular-nums">
-                    ({wp.x.toFixed(1)}m, {wp.y.toFixed(1)}m)
-                  </td>
-                  <td class="py-2.5 px-3 font-mono text-[#D7D1B0] tabular-nums">
-                    {dist} m
-                  </td>
-                  <td class="py-2.5 px-3 text-right">
-                    <span
-                      class="inline-block px-2.5 py-0.5 rounded-full font-mono text-[10px] font-bold {wp.status ===
-                      'DONE'
-                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                        : wp.status === 'ACTIVE'
-                          ? 'bg-[#D7D1B0] text-[#11100F]'
-                          : 'bg-[#161514] text-stone-400 border border-[#2F2E2C]'}"
-                    >
-                      {wp.status}
-                    </span>
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <!-- KONFIGURASI DASAR MODAL -->
-  {#if showConfig}
-    <div
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4"
-    >
-      <div
-        class="w-full max-w-md rounded-2xl bg-[#201F1E] border border-[#2F2E2C] shadow-2xl overflow-hidden"
-      >
-        <div
-          class="px-6 py-4 border-b border-[#2F2E2C] flex items-center justify-between"
-        >
-          <div>
-            <h3 class="text-base font-semibold text-white">
-              Konfigurasi Dasar AGV
-            </h3>
-            <p class="text-xs text-stone-400 mt-0.5">
-              Parameter kinematika, fail-safe &amp; koneksi RPi 5
-            </p>
-          </div>
-          <button
-            onclick={() => (showConfig = false)}
-            type="button"
-            aria-label="Tutup"
-            class="p-1.5 rounded-full text-stone-400 hover:text-white hover:bg-[#2F2E2C] transition-colors"
-          >
-            <svg
-              class="w-4 h-4"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              stroke-width="2"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M6 18L18 6M6 6l12 12"
-              />
-            </svg>
-          </button>
-        </div>
-
-        <div class="p-6 space-y-4 text-xs">
-          <div>
-            <label
-              for="inputMaxSpeed"
-              class="block font-medium text-stone-300 mb-1.5"
-            >
-              Batas Kecepatan Maksimal (m/s)
-            </label>
-            <input
-              id="inputMaxSpeed"
-              type="number"
-              step="0.1"
-              min="0.2"
-              max="3.0"
-              bind:value={draftConfig.max_speed}
-              class="w-full px-3.5 py-2.5 rounded-xl bg-[#11100F] border border-[#2F2E2C] font-mono text-white focus:outline-none focus:border-[#D7D1B0]"
-            />
-          </div>
-          <div>
-            <label
-              for="inputWatchdog"
-              class="block font-medium text-stone-300 mb-1.5"
-            >
-              Fail-safe Watchdog Timeout (ms)
-            </label>
-            <input
-              id="inputWatchdog"
-              type="number"
-              step="50"
-              min="100"
-              max="5000"
-              bind:value={draftConfig.failsafe_timeout_ms}
-              class="w-full px-3.5 py-2.5 rounded-xl bg-[#11100F] border border-[#2F2E2C] font-mono text-white focus:outline-none focus:border-[#D7D1B0]"
-            />
-          </div>
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label
-                for="inputNodeIp"
-                class="block font-medium text-stone-300 mb-1.5"
-              >
-                RPi 5 Node IP / Port
-              </label>
-              <input
-                id="inputNodeIp"
-                type="text"
-                bind:value={draftConfig.node_ip}
-                class="w-full px-3.5 py-2.5 rounded-xl bg-[#11100F] border border-[#2F2E2C] font-mono text-white focus:outline-none focus:border-[#D7D1B0]"
-              />
-            </div>
-            <div>
-              <label
-                for="inputTelemetryRate"
-                class="block font-medium text-stone-300 mb-1.5"
-              >
-                Telemetry Rate (Hz)
-              </label>
-              <input
-                id="inputTelemetryRate"
-                type="number"
-                step="5"
-                min="5"
-                max="50"
-                bind:value={draftConfig.telemetry_hz}
-                class="w-full px-3.5 py-2.5 rounded-xl bg-[#11100F] border border-[#2F2E2C] font-mono text-white focus:outline-none focus:border-[#D7D1B0]"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div
-          class="px-6 py-4 bg-[#161514] border-t border-[#2F2E2C] flex justify-end gap-2.5"
-        >
-          <button
-            onclick={() => (showConfig = false)}
-            type="button"
-            class="px-4 py-2 rounded-full border border-[#2F2E2C] text-xs font-medium text-stone-300 hover:bg-[#2F2E2C] transition-colors"
-          >
-            Batal
-          </button>
-          <button
-            onclick={saveConfig}
-            type="button"
-            class="px-4 py-2 rounded-full bg-[#D7D1B0] hover:bg-[#e5dfc0] text-[#11100F] text-xs font-bold transition-colors"
-          >
-            Simpan Parameter
-          </button>
-        </div>
-      </div>
-    </div>
-  {/if}
-</div>
+  </div>
+{/if}

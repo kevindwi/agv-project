@@ -111,9 +111,55 @@ async def telemetry_loop() -> None:
         prev_tick = now
         elapsed = now - t0
 
-        # Teruskan event/log dari ROS 2 ke WebSocket
+        # Teruskan event/log & input gamepad dari ROS 2 ke state Dashboard dan WebSocket
         for evt in ros_bridge.drain_events():
-            await broadcast(evt)
+            evt_type = evt.get("type")
+            if evt_type == "log":
+                await broadcast(evt)
+            elif evt_type == "gamepad_action":
+                act = evt.get("action")
+                if act == "estop_on":
+                    state.estop = True
+                    state.target_linear_vel = 0.0
+                    state.target_angular_vel = 0.0
+                    state.linear_vel = 0.0
+                    state.angular_vel = 0.0
+                    ros_bridge.send_mission_control("ABORT")
+                    ros_bridge.send_cmd_vel(0.0, 0.0)
+                    await broadcast(make_log("ERROR", "[Gamepad] EMERGENCY STOP DIAKTIFKAN!"))
+                elif act == "estop_off":
+                    state.estop = False
+                    await broadcast(make_log("INFO", "[Gamepad] Emergency Stop dilepas."))
+                elif act in {"mode_manual", "mode_idle", "mode_auto"} and not state.estop:
+                    new_mode = act.replace("mode_", "").upper()
+                    state.mode = new_mode
+                    state.failsafe_triggered = False
+                    state.last_cmd_time = now
+                    if new_mode in {"IDLE", "MANUAL"}:
+                        state.target_linear_vel = 0.0
+                        state.target_angular_vel = 0.0
+                        state.linear_vel = 0.0
+                        state.angular_vel = 0.0
+                        ros_bridge.send_mission_control("ABORT")
+                        ros_bridge.send_cmd_vel(0.0, 0.0)
+                    await broadcast(make_log("INFO", f"[Gamepad] Mode operasi diubah ke {new_mode}."))
+            elif evt_type == "gamepad_vel":
+                if evt.get("active") and not state.estop:
+                    if state.mode != "MANUAL":
+                        state.mode = "MANUAL"
+                        ros_bridge.send_mission_control("ABORT")
+                        await broadcast(make_log("INFO", "[Gamepad] Deadman ditekan -> Mode diubah ke MANUAL."))
+                    scale = 1.0 if evt.get("turbo") else 0.65
+                    lin = float(evt.get("lin_norm", 0.0)) * state.max_speed * scale
+                    ang = float(evt.get("ang_norm", 0.0)) * 1.2 * scale
+                    state.target_linear_vel = max(-state.max_speed, min(state.max_speed, lin))
+                    state.target_angular_vel = max(-1.5, min(1.5, ang))
+                    state.last_cmd_time = now
+                    state.failsafe_triggered = False
+                else:
+                    state.target_linear_vel = 0.0
+                    state.target_angular_vel = 0.0
+                    state.last_cmd_time = now
 
         # Fail-safe Watchdog & velocity ramping pada mode MANUAL
         if state.mode == "MANUAL":

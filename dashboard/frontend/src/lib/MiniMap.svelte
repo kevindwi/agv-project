@@ -1,24 +1,29 @@
 <script>
-  import { onMount, onDestroy } from "svelte";
+  import { onMount, onDestroy } from 'svelte';
 
   let {
-    pose = { x: 2.2, y: 5.0, heading: 270.0, active_waypoint: "CP2" },
+    pose = { x: 2.2, y: 5.0, heading: 270.0, active_waypoint: 'CP2' },
     waypoints = [],
+    estop = false,
+    darkMode = false,
+    expanded = false,
+    onToggleExpand = () => {},
     onSelectWaypoint = () => {},
   } = $props();
 
   let canvasEl;
   let wrapperEl;
   let mapZoom = $state(1.0);
+  let showPath = $state(true);
   let waypointScreenCoords = [];
   let resizeObserver = null;
 
   let activeTarget = $derived(
-    waypoints.find((w) => w.id === pose.active_waypoint) || waypoints[0],
+    waypoints.find((w) => w.id === pose.active_waypoint) || waypoints[0]
   );
 
   function zoomIn() {
-    mapZoom = Math.min(1.5, +(mapZoom + 0.15).toFixed(2));
+    mapZoom = Math.min(1.55, +(mapZoom + 0.15).toFixed(2));
   }
 
   function zoomOut() {
@@ -29,14 +34,18 @@
     mapZoom = 1.0;
   }
 
+  function togglePath() {
+    showPath = !showPath;
+  }
+
   function handleCanvasClick(e) {
     if (!canvasEl) return;
     const rect = canvasEl.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
-    const clickY = e.clientY - rect.top;
-    for (const wpPt of waypointScreenCoords) {
-      if (Math.hypot(clickX - wpPt.x, clickY - wpPt.y) <= 22) {
-        onSelectWaypoint(wpPt.id);
+    const cx = e.clientX - rect.left;
+    const cy = e.clientY - rect.top;
+    for (const pt of waypointScreenCoords) {
+      if (Math.hypot(cx - pt.x, cy - pt.y) <= 20) {
+        onSelectWaypoint(pt.id);
         break;
       }
     }
@@ -44,7 +53,7 @@
 
   function drawMiniMap() {
     if (!canvasEl || !wrapperEl) return;
-    const ctx = canvasEl.getContext("2d");
+    const ctx = canvasEl.getContext('2d');
     if (!ctx) return;
 
     const dpr = window.devicePixelRatio || 1;
@@ -58,8 +67,19 @@
     const w = rect.width;
     const h = rect.height;
 
-    // Warm Ivory Floorplan Base (#F4F1EA)
-    ctx.fillStyle = "#F4F1EA";
+    const bg = darkMode ? '#0E1416' : '#F7F7F5';
+    const zoneFillA = darkMode ? '#1C282B' : '#ECECE7';
+    const zoneFillB = darkMode ? '#182225' : '#E7E7E1';
+    const zoneStroke = darkMode ? 'rgba(255, 255, 255, 0.05)' : 'rgba(20, 20, 19, 0.06)';
+    const gridStroke = darkMode ? 'rgba(255, 255, 255, 0.055)' : 'rgba(20, 20, 19, 0.055)';
+    const corridorIdle = darkMode ? 'rgba(255, 255, 255, 0.06)' : 'rgba(20, 20, 19, 0.06)';
+    const corridorActive = darkMode ? 'rgba(34, 160, 107, 0.14)' : 'rgba(31, 138, 91, 0.14)';
+    const lineIdle = darkMode ? 'rgba(255, 255, 255, 0.34)' : 'rgba(20, 20, 19, 0.35)';
+    const lineActive = darkMode ? 'rgba(34, 160, 107, 0.88)' : 'rgba(31, 138, 91, 0.9)';
+    const accentGreen = darkMode ? '#22A06B' : '#1F8A5B';
+    const labelColor = darkMode ? 'rgba(242, 242, 240, 0.92)' : '#141413';
+
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
     ctx.save();
@@ -68,7 +88,7 @@
     ctx.translate(-w / 2, -h / 2);
 
     const toCanvas = (wx, wy) => {
-      const padX = 56;
+      const padX = 64;
       const padY = 58;
       return {
         x: padX + (wx / 10) * (w - padX * 2),
@@ -76,195 +96,182 @@
       };
     };
 
-    // Corridor / Obstacle Zoning Blocks (#E7E2D6)
-    ctx.fillStyle = "#E7E2D6";
-    const drawZone = (x1, y1, x2, y2) => {
+    // Floorplan Zones around the CP1-CP6 track
+    const drawZone = (x1, y1, x2, y2, fill) => {
       const p1 = toCanvas(x1, y1);
       const p2 = toCanvas(x2, y2);
+      ctx.fillStyle = fill;
       ctx.beginPath();
-      ctx.roundRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y, 12);
+      ctx.roundRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y, 14);
       ctx.fill();
+      ctx.strokeStyle = zoneStroke;
+      ctx.lineWidth = 1;
+      ctx.stroke();
     };
-    drawZone(0.4, 5.4, 1.4, 0.6);
-    drawZone(3.1, 5.4, 6.9, 3.6);
-    drawZone(3.1, 2.4, 6.9, 1.6);
-    drawZone(8.6, 5.4, 9.6, 0.6);
+    drawZone(0.3, 5.4, 1.3, 0.6, zoneFillA);
+    drawZone(3.1, 5.4, 6.9, 3.6, zoneFillB);
+    drawZone(3.1, 2.4, 6.9, 1.6, zoneFillA);
+    drawZone(8.7, 5.4, 9.7, 0.6, zoneFillB);
 
-    // Subtle Architectural Gridlines (#DCD5C5)
-    ctx.strokeStyle = "#DCD5C5";
+    // Subtle Coordinate Grid
+    ctx.strokeStyle = gridStroke;
     ctx.lineWidth = 1;
     for (let gx = 0; gx <= 10; gx += 1) {
-      const pTop = toCanvas(gx, 6);
-      const pBot = toCanvas(gx, 0);
+      const t = toCanvas(gx, 6);
+      const b = toCanvas(gx, 0);
       ctx.beginPath();
-      ctx.moveTo(pTop.x, pTop.y);
-      ctx.lineTo(pBot.x, pBot.y);
+      ctx.moveTo(t.x, t.y);
+      ctx.lineTo(b.x, b.y);
       ctx.stroke();
     }
     for (let gy = 0; gy <= 6; gy += 1) {
-      const pLeft = toCanvas(0, gy);
-      const pRight = toCanvas(10, gy);
+      const l = toCanvas(0, gy);
+      const r = toCanvas(10, gy);
       ctx.beginPath();
-      ctx.moveTo(pLeft.x, pLeft.y);
-      ctx.lineTo(pRight.x, pRight.y);
+      ctx.moveTo(l.x, l.y);
+      ctx.lineTo(r.x, r.y);
       ctx.stroke();
     }
 
-    // Track Topology:
-    // [CP1] ----------- [CP4] (top ends)
-    //   |                 |
-    // [CP2] ----------- [CP3] (T-junction)
-    //   |                 |
-    // [CP5] ----------- [CP6] (bottom loop)
-    const trackEdges = [
-      ["CP1", "CP2"],
-      ["CP2", "CP5"],
-      ["CP4", "CP3"],
-      ["CP3", "CP6"],
-      ["CP2", "CP3"],
-      ["CP5", "CP6"],
-    ];
+    // Track Topology (H-shape + closed bottom loop):
+    //   [CP1] ----------- [CP4]
+    //     |                 |
+    //   [CP2] ----------- [CP3]
+    //     |                 |
+    //   [CP5] ----------- [CP6]
+    if (showPath) {
+      const trackEdges = [
+        ['CP1', 'CP2'],
+        ['CP2', 'CP5'],
+        ['CP4', 'CP3'],
+        ['CP3', 'CP6'],
+        ['CP2', 'CP3'],
+        ['CP5', 'CP6'],
+      ];
+      const wpMap = Object.fromEntries(waypoints.map((wp) => [wp.id, wp]));
 
-    const wpMap = Object.fromEntries(waypoints.map((w) => [w.id, w]));
+      for (const [fromId, toId] of trackEdges) {
+        const curr = wpMap[fromId];
+        const next = wpMap[toId];
+        if (!curr || !next) continue;
+        const p1 = toCanvas(curr.x, curr.y);
+        const p2 = toCanvas(next.x, next.y);
 
-    for (const [fromId, toId] of trackEdges) {
-      const curr = wpMap[fromId];
-      const next = wpMap[toId];
-      if (!curr || !next) continue;
-      const p1 = toCanvas(curr.x, curr.y);
-      const p2 = toCanvas(next.x, next.y);
+        const isActiveLeg =
+          (curr.status === 'DONE' && next.status !== 'PENDING') ||
+          (next.status === 'DONE' && curr.status !== 'PENDING') ||
+          (curr.id === pose.active_waypoint && next.status === 'DONE') ||
+          (next.id === pose.active_waypoint && curr.status === 'DONE');
 
-      ctx.save();
-      // Outer track corridor
-      ctx.beginPath();
-      ctx.strokeStyle = "rgba(17, 16, 15, 0.14)";
-      ctx.lineWidth = 10;
-      ctx.lineCap = "round";
-      ctx.moveTo(p1.x, p1.y);
-      ctx.lineTo(p2.x, p2.y);
-      ctx.stroke();
+        ctx.save();
+        // Track corridor band
+        ctx.beginPath();
+        ctx.strokeStyle = isActiveLeg ? corridorActive : corridorIdle;
+        ctx.lineWidth = 10;
+        ctx.lineCap = 'round';
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
 
-      // Inner guidepath line
-      ctx.beginPath();
-      ctx.strokeStyle = "#11100F";
-      ctx.lineWidth = 2.5;
-      ctx.moveTo(p1.x, p1.y);
-      ctx.lineTo(p2.x, p2.y);
-      ctx.stroke();
-      ctx.restore();
+        // Centerline guidepath
+        ctx.beginPath();
+        if (isActiveLeg) {
+          ctx.strokeStyle = lineActive;
+          ctx.lineWidth = 2.2;
+        } else {
+          ctx.setLineDash([6, 5]);
+          ctx.strokeStyle = lineIdle;
+          ctx.lineWidth = 1.6;
+        }
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
-    // Interactive Waypoint Pins
+    // Interactive Circular Waypoint Markers
     waypointScreenCoords = [];
     for (const wp of waypoints) {
       const p = toCanvas(wp.x, wp.y);
-      const screenX = (p.x - w / 2) * mapZoom + w / 2;
-      const screenY = (p.y - h / 2) * mapZoom + h / 2;
-      waypointScreenCoords.push({ id: wp.id, x: screenX, y: screenY });
+      waypointScreenCoords.push({
+        id: wp.id,
+        x: (p.x - w / 2) * mapZoom + w / 2,
+        y: (p.y - h / 2) * mapZoom + h / 2,
+      });
 
       const isTarget = wp.id === pose.active_waypoint;
       if (isTarget) {
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 17, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(17, 16, 15, 0.14)";
-        ctx.fill();
+        ctx.arc(p.x, p.y, 18, 0, Math.PI * 2);
+        ctx.strokeStyle = darkMode ? 'rgba(34, 160, 107, 0.65)' : 'rgba(31, 138, 91, 0.5)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
       }
 
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 14, 0, Math.PI * 2);
-      ctx.fillStyle = isTarget
-        ? "#11100F"
-        : wp.status === "DONE"
-          ? "#2F2E2C"
-          : "#57534E";
+      ctx.arc(p.x, p.y, 13, 0, Math.PI * 2);
+      ctx.fillStyle = '#FFFFFF';
       ctx.fill();
-      ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = isTarget
+        ? accentGreen
+        : darkMode
+          ? 'rgba(20, 20, 19, 0.3)'
+          : 'rgba(20, 20, 19, 0.25)';
+      ctx.lineWidth = isTarget ? 2.5 : 1.5;
       ctx.stroke();
 
-      ctx.fillStyle = isTarget ? "#D7D1B0" : "#FFFFFF";
-      ctx.font = '700 7.5px "JetBrains Mono", monospace';
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
+      ctx.fillStyle = '#141413';
+      ctx.font = '700 8px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
       ctx.fillText(wp.id, p.x, p.y + 0.5);
 
       const isLeftSide = wp.x < 5;
       const labelX = isLeftSide ? p.x - 18 : p.x + 18;
-      ctx.font = '600 10px "Space Grotesk", sans-serif';
-      ctx.textAlign = isLeftSide ? "right" : "left";
-      ctx.lineJoin = "round";
-      ctx.strokeStyle = "#F4F1EA";
+      ctx.font = '500 10.5px "Inter", sans-serif';
+      ctx.textAlign = isLeftSide ? 'right' : 'left';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = bg;
       ctx.lineWidth = 3.5;
       ctx.strokeText(wp.name, labelX, p.y);
-      ctx.fillStyle = "#11100F";
+      ctx.fillStyle = labelColor;
       ctx.fillText(wp.name, labelX, p.y);
     }
 
-    // Live AGV Position & Heading Indicator
+    // Live AGV Heading Marker
     const agvPt = toCanvas(pose.x, pose.y);
     const rad = (pose.heading * Math.PI) / 180;
-
     ctx.save();
     ctx.translate(agvPt.x, agvPt.y);
+
     ctx.beginPath();
-    ctx.arc(0, 0, 14, 0, Math.PI * 2);
-    ctx.fillStyle = "#11100F";
+    ctx.arc(0, 0, 16, 0, Math.PI * 2);
+    ctx.fillStyle = estop
+      ? 'rgba(217, 67, 54, 0.22)'
+      : darkMode
+        ? 'rgba(34, 160, 107, 0.25)'
+        : 'rgba(31, 138, 91, 0.2)';
     ctx.fill();
-    ctx.strokeStyle = "#D7D1B0";
-    ctx.lineWidth = 2.5;
+
+    ctx.beginPath();
+    ctx.arc(0, 0, 11, 0, Math.PI * 2);
+    ctx.fillStyle = estop ? '#D94336' : accentGreen;
+    ctx.fill();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2;
     ctx.stroke();
 
     ctx.rotate(-rad);
     ctx.beginPath();
-    ctx.moveTo(7.5, 0);
-    ctx.lineTo(-4.5, -4.5);
-    ctx.lineTo(-2, 0);
-    ctx.lineTo(-4.5, 4.5);
+    ctx.moveTo(6.5, 0);
+    ctx.lineTo(-4, -3.8);
+    ctx.lineTo(-1.8, 0);
+    ctx.lineTo(-4, 3.8);
     ctx.closePath();
-    ctx.fillStyle = "#D7D1B0";
+    ctx.fillStyle = '#FFFFFF';
     ctx.fill();
     ctx.restore();
-
-    // Floating White AGV Pose Callout Card
-    const cardW = 160;
-    const cardH = 42;
-    let cardX = agvPt.x + 18;
-    let cardY = agvPt.y - 44;
-    if (cardX + cardW > w - 16) cardX = agvPt.x - cardW - 18;
-    if (cardY < 54) cardY = agvPt.y + 18;
-
-    ctx.save();
-    ctx.shadowColor = "rgba(17, 16, 15, 0.14)";
-    ctx.shadowBlur = 10;
-    ctx.shadowOffsetY = 3;
-    ctx.fillStyle = "#FFFFFF";
-    ctx.beginPath();
-    ctx.roundRect(cardX, cardY, cardW, cardH, 10);
-    ctx.fill();
-    ctx.restore();
-
-    ctx.strokeStyle = "#DCD5C5";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(cardX, cardY, cardW, cardH, 10);
-    ctx.stroke();
-
-    ctx.textAlign = "left";
-    ctx.fillStyle = "#11100F";
-    ctx.font = '700 11px "JetBrains Mono", monospace';
-    ctx.fillText(
-      `AGV-01 · ${pose.heading.toFixed(1)}°`,
-      cardX + 12,
-      cardY + 15,
-    );
-
-    ctx.fillStyle = "#57534E";
-    ctx.font = '500 10px "JetBrains Mono", monospace';
-    ctx.fillText(
-      `X:${pose.x.toFixed(2)}m Y:${pose.y.toFixed(2)}m`,
-      cardX + 12,
-      cardY + 30,
-    );
 
     ctx.restore();
   }
@@ -278,7 +285,11 @@
   $effect(() => {
     pose;
     waypoints;
+    estop;
+    darkMode;
     mapZoom;
+    showPath;
+    expanded;
     drawMiniMap();
   });
 
@@ -289,7 +300,7 @@
 
 <div
   bind:this={wrapperEl}
-  class="relative rounded-2xl bg-[#F4F1EA] border border-[#2F2E2C] overflow-hidden shadow-xl h-[430px] sm:h-[490px]"
+  class="relative rounded-2xl bg-[#F7F7F5] dark:bg-[#0E1416] border border-[#E6E6E2] dark:border-[#262626] overflow-hidden shadow-xs h-[380px] sm:h-[440px] transition-colors"
 >
   <canvas
     bind:this={canvasEl}
@@ -298,99 +309,79 @@
   ></canvas>
 
   <!-- Top-Left Floating Target Waypoint Pill -->
-  <div
-    class="absolute top-3.5 left-3.5 right-14 flex flex-wrap items-center gap-2 pointer-events-none"
-  >
-    <div
-      class="pointer-events-auto inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/95 backdrop-blur-xs border border-[#DCD5C5] shadow-md text-[#11100F] text-xs font-medium"
-    >
-      <svg
-        class="w-3.5 h-3.5 text-[#11100F]"
-        fill="none"
-        viewBox="0 0 24 24"
-        stroke="currentColor"
-        stroke-width="2.2"
-      >
-        <path
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"
-        />
-        <path
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"
-        />
-      </svg>
-      <span class="font-semibold">
-        Target: {activeTarget
-          ? `${activeTarget.id} · ${activeTarget.name}`
-          : pose.active_waypoint}
+  <div class="absolute top-3.5 left-3.5 right-28 flex flex-wrap items-center gap-2 pointer-events-none">
+    <div class="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/90 dark:bg-[#111111]/80 backdrop-blur-md border border-[#E6E6E2] dark:border-white/10 text-[#141413] dark:text-white text-xs shadow-xs">
+      <span class="w-2 h-2 rounded-full bg-[#1F8A5B] dark:bg-[#22A06B]"></span>
+      <span class="font-medium">
+        Target: {activeTarget ? `${activeTarget.id} · ${activeTarget.name}` : pose.active_waypoint}
       </span>
     </div>
   </div>
 
-  <!-- Top-Right Recenter Map Button -->
+  <!-- Top-Right Expand Button -->
   <button
-    onclick={recenter}
+    onclick={onToggleExpand}
     type="button"
-    title="Reset Zoom Peta"
-    class="absolute top-3.5 right-3.5 w-9 h-9 rounded-full bg-white/95 hover:bg-white border border-[#DCD5C5] shadow-md flex items-center justify-center text-[#11100F] transition-colors"
+    class="absolute top-3.5 right-3.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/90 dark:bg-[#111111]/75 hover:bg-white dark:hover:bg-[#111111]/95 backdrop-blur-md border border-[#E6E6E2] dark:border-white/15 text-[#141413] dark:text-white text-xs font-medium shadow-xs transition-colors"
   >
-    <svg
-      class="w-4 h-4"
-      fill="none"
-      viewBox="0 0 24 24"
-      stroke="currentColor"
-      stroke-width="2"
-    >
-      <path
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"
-      />
+    <span>{expanded ? 'Collapse' : 'Expand'}</span>
+    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
     </svg>
   </button>
 
   <!-- Bottom-Left Live Spatial Telemetry Pill -->
   <div class="absolute bottom-3.5 left-3.5 pointer-events-none">
-    <div
-      class="inline-flex flex-wrap items-center gap-3 px-3.5 py-1.5 rounded-full bg-[#11100F]/90 backdrop-blur-xs text-white font-mono text-[11px] shadow-md tabular-nums"
-    >
-      <span class="flex items-center gap-1.5">
-        <span class="w-2 h-2 rounded-full bg-[#D7D1B0]"></span>
-        <span>X: {pose.x.toFixed(2)}m, Y: {pose.y.toFixed(2)}m</span>
-      </span>
-      <span class="text-stone-500">|</span>
-      <span>
-        Heading: <strong class="text-[#D7D1B0]">
-          {pose.heading.toFixed(1)}°
-        </strong>
-      </span>
-      <span class="hidden sm:inline text-stone-500">|</span>
-      <span class="hidden sm:inline text-stone-300">
-        Klik pin waypoint untuk memilih target
-      </span>
+    <div class="inline-flex flex-wrap items-center gap-2.5 px-3 py-1.5 rounded-xl bg-white/90 dark:bg-[#111111]/80 backdrop-blur-md border border-[#E6E6E2] dark:border-white/10 text-[#141413] dark:text-white font-mono text-[11px] tabular-nums shadow-xs">
+      <span>X: {pose.x.toFixed(2)}m, Y: {pose.y.toFixed(2)}m</span>
+      <span class="text-[#D0D0CC] dark:text-white/25">|</span>
+      <span>Heading: <strong class="text-[#1F8A5B] dark:text-[#22A06B]">{pose.heading.toFixed(1)}°</strong></span>
     </div>
   </div>
 
-  <!-- Bottom-Right Zoom (+/-) Floating Buttons -->
-  <div class="absolute bottom-3.5 right-3.5 flex flex-col gap-1.5">
+  <!-- Bottom-Right Sleek Floating Map Toolbar -->
+  <div class="absolute bottom-3.5 right-3.5 inline-flex items-center gap-1 p-1 rounded-xl bg-white/90 dark:bg-[#111111]/85 backdrop-blur-md border border-[#E6E6E2] dark:border-white/15 text-[#141413] dark:text-white shadow-xs">
     <button
       onclick={zoomIn}
       type="button"
-      aria-label="Perbesar Peta"
-      class="w-9 h-9 rounded-full bg-white/95 hover:bg-white border border-[#DCD5C5] shadow-md flex items-center justify-center text-[#11100F] font-bold text-base transition-colors"
+      title="Perbesar Peta"
+      class="w-7 h-7 rounded-lg hover:bg-[#F3F3F1] dark:hover:bg-white/10 flex items-center justify-center font-mono text-sm transition-colors"
     >
       +
     </button>
     <button
       onclick={zoomOut}
       type="button"
-      aria-label="Perkecil Peta"
-      class="w-9 h-9 rounded-full bg-white/95 hover:bg-white border border-[#DCD5C5] shadow-md flex items-center justify-center text-[#11100F] font-bold text-base transition-colors"
+      title="Perkecil Peta"
+      class="w-7 h-7 rounded-lg hover:bg-[#F3F3F1] dark:hover:bg-white/10 flex items-center justify-center font-mono text-sm transition-colors"
     >
       &minus;
+    </button>
+    <div class="w-[1px] h-4 bg-[#E6E6E2] dark:bg-white/15 mx-0.5"></div>
+    <button
+      onclick={recenter}
+      type="button"
+      title="Pusatkan Peta"
+      aria-label="Pusatkan Peta"
+      class="w-7 h-7 rounded-lg hover:bg-[#F3F3F1] dark:hover:bg-white/10 flex items-center justify-center transition-colors"
+    >
+      <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+        <circle cx="12" cy="12" r="3" />
+        <path stroke-linecap="round" d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+      </svg>
+    </button>
+    <button
+      onclick={togglePath}
+      type="button"
+      title="Tampilkan/Sembunyikan Track"
+      aria-label="Tampilkan/Sembunyikan Track"
+      class="w-7 h-7 rounded-lg hover:bg-[#F3F3F1] dark:hover:bg-white/20 flex items-center justify-center transition-colors {showPath
+        ? 'bg-[#EAF6F0] dark:bg-white/15 text-[#1F8A5B] dark:text-[#22A06B]'
+        : 'text-[#6E6E6A] dark:text-white/50'}"
+    >
+      <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+      </svg>
     </button>
   </div>
 </div>
