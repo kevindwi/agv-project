@@ -5,10 +5,14 @@ Wants=network-online.target agv-ros.service
 
 [Service]
 Type=simple
-User=kevin
-WorkingDirectory=/home/kevin/dev/agv-project/dashboard/backend
-ExecStart=/bin/bash -lc 'source /opt/ros/jazzy/setup.bash && source /home/kevin/dev/agv-project/ros2_ws/install/setup.bash && source /home/kevin/dev/agv-project/dashboard/backend/.venv/bin/activate && exec uvicorn main:app --host 0.0.0.0 --port 8000 --workers 1'
-Restart=on-failure
+User=arashi
+Group=arashi
+Environment=HOME=/home/arashi
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory=/home/arashi/agv-project/dashboard/backend
+ExecStartPre=/bin/sleep 3
+ExecStart=/bin/bash -c 'source /opt/ros/jazzy/setup.bash && source /home/arashi/agv-project/ros2_ws/install/setup.bash && if [ -f /home/arashi/agv-project/dashboard/backend/.venv/bin/activate ]; then source /home/arashi/agv-project/dashboard/backend/.venv/bin/activate; fi && exec python3 -m uvicorn main:app --host 0.0.0.0 --port 8000 --workers 1'
+Restart=always
 RestartSec=3
 KillSignal=SIGINT
 TimeoutStopSec=10

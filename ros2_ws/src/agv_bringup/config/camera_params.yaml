@@ -1,6 +1,6 @@
 camera_node:
   ros__parameters:
-    camera_index: 2
+    camera_index: 0
     frame_width: 320
     frame_height: 240
     fps: 30.0
