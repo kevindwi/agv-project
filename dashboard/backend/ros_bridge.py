@@ -73,10 +73,12 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
         self._prev_joy_buttons: list[int] = []
         self._joy_deadman_active = False
         self._mux_active = False
+        self._teleop_joy_active = False
         self._last_mux_check = 0.0
 
         # Publishers (terpisah per sumber agar tidak bentrok dengan joystick & auto via cmd_vel_mux_node)
         self.cmd_vel_pub = self.create_publisher(Twist, "/cmd_vel_web", 10)
+        self.joy_cmd_vel_pub = self.create_publisher(Twist, "/cmd_vel_joy", 10)
         self.estop_cmd_vel_pub = self.create_publisher(Twist, "/cmd_vel", 10)
         self.control_mode_pub = self.create_publisher(String, "/agv/control_mode", 10)
         self.max_speed_pub = self.create_publisher(Float32, "/agv/max_speed", 10)
@@ -245,6 +247,7 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
                 "line_state": self.line_state,
                 "joy_connected": (now - self.last_joy_ts) <= 3.0,
                 "mux_active": self.is_mux_active(),
+                "teleop_joy_active": self._teleop_joy_active,
             }
 
     def is_mux_active(self) -> bool:
@@ -252,19 +255,32 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
         if now - self._last_mux_check >= 1.0:
             self._last_mux_check = now
             try:
-                self._mux_active = "cmd_vel_mux_node" in self.get_node_names()
+                names = set(self.get_node_names())
+                self._mux_active = "cmd_vel_mux_node" in names
+                self._teleop_joy_active = "teleop_twist_joy_node" in names
             except Exception:
                 self._mux_active = False
+                self._teleop_joy_active = False
         return self._mux_active
 
     def publish_cmd_vel(self, linear_x: float, angular_z: float) -> None:
         msg = Twist()
         msg.linear.x = float(linear_x)
         msg.angular.z = float(angular_z)
-        # Jika cmd_vel_mux_node aktif (agv_full.launch.py), kirim ke /cmd_vel_web;
-        # jika tidak (agv_core.launch.py), fallback langsung ke /cmd_vel.
+        # Jika cmd_vel_mux_node aktif, kirim ke /cmd_vel_web; jika tidak, fallback ke /cmd_vel.
         if self.is_mux_active():
             self.cmd_vel_pub.publish(msg)
+        else:
+            self.estop_cmd_vel_pub.publish(msg)
+
+    def publish_joy_cmd_vel(self, linear_x: float, angular_z: float) -> None:
+        msg = Twist()
+        msg.linear.x = float(linear_x)
+        msg.angular.z = float(angular_z)
+        # Jika cmd_vel_mux_node aktif (tanpa teleop_twist_joy_node), kirim ke /cmd_vel_joy;
+        # jika tanpa mux, fallback langsung ke /cmd_vel.
+        if self.is_mux_active():
+            self.joy_cmd_vel_pub.publish(msg)
         else:
             self.estop_cmd_vel_pub.publish(msg)
 
@@ -382,6 +398,10 @@ class RosBridgeManager:
     def send_cmd_vel(self, linear_x: float, angular_z: float) -> None:
         if self.running and self._node is not None:
             self._node.publish_cmd_vel(linear_x, angular_z)
+
+    def send_joy_cmd_vel(self, linear_x: float, angular_z: float) -> None:
+        if self.running and self._node is not None:
+            self._node.publish_joy_cmd_vel(linear_x, angular_z)
 
     def send_control_mode(self, mode_str: str) -> None:
         if self.running and self._node is not None:
