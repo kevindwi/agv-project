@@ -33,7 +33,10 @@ def generate_launch_description():
 
     core_nodes = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(core_launch),
-        launch_arguments={"use_imu": LaunchConfiguration("use_imu")}.items(),
+        launch_arguments={
+            "use_imu": LaunchConfiguration("use_imu"),
+            "use_joy": "false",
+        }.items(),
     )
 
     odometry_node = Node(

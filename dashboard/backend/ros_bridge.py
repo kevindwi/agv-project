@@ -128,10 +128,6 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
             level = "WARN" if val in {"LINE_LOST", "TURN_FAILED"} else "INFO"
             self._emit_log(level, f"[LineFollower] Status: {val}")
 
-    def _on_joy(self, _msg: Joy) -> None:
-        with self._lock:
-            self.last_joy_ts = time.monotonic()
-
     def _on_mission_state(self, msg: Any) -> None:
         m_state = str(msg.state).strip().upper()
         wp_id = int(msg.current_waypoint)
@@ -158,6 +154,8 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
 
     def _on_joy(self, msg: Any) -> None:
         """Terjemahkan input gamepad Rexus Asta GX150 V2 (XInput) ke antrean event Dashboard."""
+        with self._lock:
+            self.last_joy_ts = time.monotonic()
         buttons = [int(b) for b in msg.buttons]
         axes = [float(a) for a in msg.axes]
 

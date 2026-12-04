@@ -144,13 +144,15 @@ async def telemetry_loop() -> None:
                     state.target_angular_vel = 0.0
                     state.linear_vel = 0.0
                     state.angular_vel = 0.0
+                    sync_control_mode()
                     ros_bridge.send_mission_control("ABORT")
-                    ros_bridge.send_cmd_vel(0.0, 0.0)
+                    ros_bridge.send_estop_stop()
                     await broadcast(
                         make_log("ERROR", "[Gamepad] EMERGENCY STOP DIAKTIFKAN!")
                     )
                 elif act == "estop_off":
                     state.estop = False
+                    sync_control_mode()
                     await broadcast(
                         make_log("INFO", "[Gamepad] Emergency Stop dilepas.")
                     )
@@ -168,35 +170,30 @@ async def telemetry_loop() -> None:
                         state.angular_vel = 0.0
                         ros_bridge.send_mission_control("ABORT")
                         ros_bridge.send_cmd_vel(0.0, 0.0)
+                    sync_control_mode()
                     await broadcast(
                         make_log(
                             "INFO", f"[Gamepad] Mode operasi diubah ke {new_mode}."
                         )
                     )
             elif evt_type == "gamepad_vel":
-                if evt.get("active") and not state.estop:
+                if (
+                    evt.get("active")
+                    and not state.estop
+                    and state.manual_source == "JOYSTICK"
+                ):
                     if state.mode != "MANUAL":
                         state.mode = "MANUAL"
                         ros_bridge.send_mission_control("ABORT")
+                        sync_control_mode()
                         await broadcast(
                             make_log(
                                 "INFO",
                                 "[Gamepad] Deadman ditekan -> Mode diubah ke MANUAL.",
                             )
                         )
-                    scale = 1.0 if evt.get("turbo") else 0.65
-                    lin = float(evt.get("lin_norm", 0.0)) * state.max_speed * scale
-                    ang = float(evt.get("ang_norm", 0.0)) * 1.2 * scale
-                    state.target_linear_vel = max(
-                        -state.max_speed, min(state.max_speed, lin)
-                    )
-                    state.target_angular_vel = max(-1.5, min(1.5, ang))
                     state.last_cmd_time = now
                     state.failsafe_triggered = False
-                else:
-                    state.target_linear_vel = 0.0
-                    state.target_angular_vel = 0.0
-                    state.last_cmd_time = now
 
         # Fail-safe Watchdog & velocity ramping pada mode MANUAL + sumber WEB
         if state.mode == "MANUAL" and state.manual_source == "WEB":
