@@ -72,6 +72,8 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
         self._last_aruco_ts = 0.0
         self._prev_joy_buttons: list[int] = []
         self._joy_deadman_active = False
+        self._mux_active = False
+        self._last_mux_check = 0.0
 
         # Publishers (terpisah per sumber agar tidak bentrok dengan joystick & auto via cmd_vel_mux_node)
         self.cmd_vel_pub = self.create_publisher(Twist, "/cmd_vel_web", 10)
@@ -242,13 +244,29 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
                 "mission_waypoint_id": self.mission_waypoint_id,
                 "line_state": self.line_state,
                 "joy_connected": (now - self.last_joy_ts) <= 3.0,
+                "mux_active": self.is_mux_active(),
             }
+
+    def is_mux_active(self) -> bool:
+        now = time.monotonic()
+        if now - self._last_mux_check >= 1.0:
+            self._last_mux_check = now
+            try:
+                self._mux_active = "cmd_vel_mux_node" in self.get_node_names()
+            except Exception:
+                self._mux_active = False
+        return self._mux_active
 
     def publish_cmd_vel(self, linear_x: float, angular_z: float) -> None:
         msg = Twist()
         msg.linear.x = float(linear_x)
         msg.angular.z = float(angular_z)
-        self.cmd_vel_pub.publish(msg)
+        # Jika cmd_vel_mux_node aktif (agv_full.launch.py), kirim ke /cmd_vel_web;
+        # jika tidak (agv_core.launch.py), fallback langsung ke /cmd_vel.
+        if self.is_mux_active():
+            self.cmd_vel_pub.publish(msg)
+        else:
+            self.estop_cmd_vel_pub.publish(msg)
 
     def publish_control_mode(self, mode_str: str) -> None:
         self.control_mode_pub.publish(String(data=mode_str.strip().upper()))

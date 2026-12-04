@@ -25,6 +25,7 @@ class RobotState:
     mode: str = "IDLE"  # IDLE | MANUAL | AUTO
     manual_source: str = "JOYSTICK"  # JOYSTICK | WEB (default: JOYSTICK)
     joy_connected: bool = False
+    mux_active: bool = False
     estop: bool = False
     linear_vel: float = 0.0
     angular_vel: float = 0.0
@@ -120,8 +121,12 @@ async def telemetry_loop() -> None:
     last_mode_sync = 0.0
     while True:
         interval = 1.0 / max(1, min(state.telemetry_hz, 20))
-        if state.mode == "MANUAL" and state.manual_source == "WEB" and not state.estop:
-            # Pastikan /cmd_vel_web dikirim <= 100ms agar serial_bridge_node tidak timeout (>250ms)
+        if (
+            state.mode == "MANUAL"
+            and not state.estop
+            and (state.manual_source == "WEB" or not state.mux_active)
+        ):
+            # Pastikan /cmd_vel dikirim <= 100ms agar serial_bridge_node tidak timeout (>250ms)
             interval = min(interval, 0.1)
         now = time.monotonic()
         dt = min(0.25, max(0.01, now - prev_tick))
@@ -178,26 +183,38 @@ async def telemetry_loop() -> None:
                         )
                     )
             elif evt_type == "gamepad_vel":
-                if (
-                    evt.get("active")
-                    and not state.estop
-                    and state.manual_source == "JOYSTICK"
-                ):
-                    if state.mode != "MANUAL":
-                        state.mode = "MANUAL"
-                        ros_bridge.send_mission_control("ABORT")
-                        sync_control_mode()
-                        await broadcast(
-                            make_log(
-                                "INFO",
-                                "[Gamepad] Deadman ditekan -> Mode diubah ke MANUAL.",
+                if state.manual_source == "JOYSTICK":
+                    if evt.get("active") and not state.estop:
+                        if state.mode != "MANUAL":
+                            state.mode = "MANUAL"
+                            ros_bridge.send_mission_control("ABORT")
+                            sync_control_mode()
+                            await broadcast(
+                                make_log(
+                                    "INFO",
+                                    "[Gamepad] Deadman ditekan -> Mode diubah ke MANUAL.",
+                                )
                             )
-                        )
-                    state.last_cmd_time = now
-                    state.failsafe_triggered = False
+                        if not state.mux_active:
+                            scale = 1.0 if evt.get("turbo") else 0.65
+                            lin = float(evt.get("lin_norm", 0.0)) * state.max_speed * scale
+                            ang = float(evt.get("ang_norm", 0.0)) * 1.2 * scale
+                            state.target_linear_vel = max(
+                                -state.max_speed, min(state.max_speed, lin)
+                            )
+                            state.target_angular_vel = max(-1.5, min(1.5, ang))
+                        state.last_cmd_time = now
+                        state.failsafe_triggered = False
+                    elif not state.mux_active:
+                        state.target_linear_vel = 0.0
+                        state.target_angular_vel = 0.0
+                        state.last_cmd_time = now
 
-        # Fail-safe Watchdog & velocity ramping pada mode MANUAL + sumber WEB
-        if state.mode == "MANUAL" and state.manual_source == "WEB":
+        # Fail-safe Watchdog & velocity ramping pada mode MANUAL
+        # (Aktif untuk sumber WEB, atau untuk JOYSTICK bila cmd_vel_mux_node tidak berjalan)
+        if state.mode == "MANUAL" and (
+            state.manual_source == "WEB" or not state.mux_active
+        ):
             if state.estop:
                 state.target_linear_vel = 0.0
                 state.target_angular_vel = 0.0
@@ -244,6 +261,7 @@ async def telemetry_loop() -> None:
         if ros_snap is not None:
             state.ros_active = True
             state.joy_connected = bool(ros_snap.get("joy_connected", False))
+            state.mux_active = bool(ros_snap.get("mux_active", False))
             state.motor_rpm_left = ros_snap["rpm_left"]
             state.motor_rpm_right = ros_snap["rpm_right"]
             state.mission_state = ros_snap["mission_state"]
@@ -256,7 +274,9 @@ async def telemetry_loop() -> None:
                 state.pos_x = ros_snap["x"]
                 state.pos_y = ros_snap["y"]
                 state.heading_deg = ros_snap["heading"]
-                if state.mode != "MANUAL" or state.manual_source == "JOYSTICK":
+                if state.mode != "MANUAL" or (
+                    state.manual_source == "JOYSTICK" and state.mux_active
+                ):
                     state.linear_vel = ros_snap["linear"]
                     state.angular_vel = ros_snap["angular"]
         else:
