@@ -1,0 +1,17 @@
+[Unit]
+Description=AGV ROS 2 Full Stack (Hardware, Navigation, Mission, Joystick, Mux)
+After=network-online.target dev-ttyUSB0.device
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kevin
+WorkingDirectory=/home/kevin/dev/agv-project/ros2_ws
+ExecStart=/bin/bash -lc 'source /opt/ros/jazzy/setup.bash && source /home/kevin/dev/agv-project/ros2_ws/install/setup.bash && exec ros2 launch agv_bringup agv_full.launch.py'
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGINT
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

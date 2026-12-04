@@ -1,0 +1,17 @@
+[Unit]
+Description=AGV IoT Dashboard Backend (FastAPI + ROS 2 Bridge)
+After=network-online.target agv-ros.service
+Wants=network-online.target agv-ros.service
+
+[Service]
+Type=simple
+User=kevin
+WorkingDirectory=/home/kevin/dev/agv-project/dashboard/backend
+ExecStart=/bin/bash -lc 'source /opt/ros/jazzy/setup.bash && source /home/kevin/dev/agv-project/ros2_ws/install/setup.bash && source /home/kevin/dev/agv-project/dashboard/backend/.venv/bin/activate && exec uvicorn main:app --host 0.0.0.0 --port 8000 --workers 1'
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGINT
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

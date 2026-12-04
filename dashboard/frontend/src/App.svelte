@@ -7,6 +7,8 @@
   let latencyMs = $state(null);
 
   let mode = $state("IDLE"); // IDLE | MANUAL | AUTO
+  let manualSource = $state("JOYSTICK"); // JOYSTICK | WEB (default: JOYSTICK)
+  let joyConnected = $state(false);
   let estop = $state(false);
   let rosActive = $state(false);
   let missionState = $state("IDLE");
@@ -76,7 +78,10 @@
   );
 
   let manualUnlocked = $derived(
-    connStatus === "ONLINE" && !estop && mode === "MANUAL",
+    connStatus === "ONLINE" &&
+      !estop &&
+      mode === "MANUAL" &&
+      manualSource === "WEB",
   );
   let failsafeAlert = $derived(
     failsafeTriggered || estop || connStatus !== "ONLINE",
@@ -113,6 +118,14 @@
     activeCommand = "STOP";
     stopManualHeartbeat();
     socket?.send({ type: "set_mode", mode: nextMode });
+  }
+
+  function setManualSource(nextSource) {
+    pressedKeys.clear();
+    activeCommand = "STOP";
+    stopManualHeartbeat();
+    manualSource = nextSource;
+    socket?.send({ type: "set_manual_source", source: nextSource });
   }
 
   function toggleEstop() {
@@ -279,6 +292,8 @@
       onLog: (entry) => pushLog(entry),
       onTelemetry: (t) => {
         mode = t.mode;
+        if (t.manual_source) manualSource = t.manual_source;
+        joyConnected = Boolean(t.joy_connected);
         estop = t.estop;
         rosActive = Boolean(t.ros_active);
         missionState = t.mission_state || "IDLE";
@@ -321,13 +336,17 @@
     <div class="flex flex-wrap items-center gap-3 sm:gap-4">
       <div class="flex items-center gap-2.5">
         <div>
-          <h1 class="text-sm sm:text-[15px] font-semibold tracking-tight leading-tight">
+          <h1
+            class="text-sm sm:text-[15px] font-semibold tracking-tight leading-tight"
+          >
             AGV Control &amp; Telemetry
           </h1>
         </div>
       </div>
 
-      <div class="hidden md:block h-5 w-[1px] bg-[#E6E6E2] dark:bg-[#262626]"></div>
+      <div
+        class="hidden md:block h-5 w-[1px] bg-[#E6E6E2] dark:bg-[#262626]"
+      ></div>
 
       <!-- Status Koneksi & Heartbeat -->
       <div
@@ -369,7 +388,9 @@
             : 'bg-[#1F8A5B] dark:bg-[#22A06B]'}"
         ></span>
         <span>
-          Fail-safe: <strong class="tabular-nums">{config.failsafe_timeout_ms}</strong> ms
+          Fail-safe: <strong class="tabular-nums">
+            {config.failsafe_timeout_ms}
+          </strong> ms
         </span>
         <span class="opacity-40">|</span>
         <span class="font-semibold">
@@ -500,10 +521,11 @@
       class="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-xl bg-[#FCECEB] dark:bg-[#3A1614] border border-[#F5C6C2] dark:border-[#632622] text-[#9E2A20] dark:text-[#F5B5B0] text-xs"
     >
       <div class="flex items-center gap-2.5">
-        <span class="w-2 h-2 rounded-full bg-[#D94336] animate-ping shrink-0"></span>
+        <span class="w-2 h-2 rounded-full bg-[#D94336] animate-ping shrink-0"
+        ></span>
         <span>
-          <strong class="font-mono font-semibold">EMERGENCY STOP AKTIF</strong> —
-          Semua aktuator motor terkunci pada 0 RPM. Tekan
+          <strong class="font-mono font-semibold">EMERGENCY STOP AKTIF</strong>
+          — Semua aktuator motor terkunci pada 0 RPM. Tekan
           <strong class="font-mono">RELEASE E-STOP</strong> untuk melanjutkan operasi.
         </span>
       </div>
@@ -543,7 +565,9 @@
       >
         <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
           <div>
-            <h2 class="text-sm font-semibold tracking-tight">Status Waypoint</h2>
+            <h2 class="text-sm font-semibold tracking-tight">
+              Status Waypoint
+            </h2>
             <p class="text-[11px] text-[#6E6E6A] dark:text-[#8A8A86]">
               Klik waypoint untuk memilih target navigasi
             </p>
@@ -672,9 +696,7 @@
   </section>
 
   <!-- RIGHT TELEMETRY & CONTROL PANEL (4 cols on xl) -->
-  <aside
-    class="space-y-4 {mapExpanded ? 'xl:col-span-12' : 'xl:col-span-4'}"
-  >
+  <aside class="space-y-4 {mapExpanded ? 'xl:col-span-12' : 'xl:col-span-4'}">
     <div
       class="rounded-2xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#262626] p-4 sm:p-5 space-y-4 transition-colors"
     >
@@ -765,12 +787,12 @@
         class="p-4 rounded-xl bg-[#F7F7F5] dark:bg-[#1C1C1C] border border-[#E6E6E2]/80 dark:border-[#282828] space-y-3"
       >
         <div class="flex items-center justify-between">
-          <span
-            class="text-xs font-medium text-[#6E6E6A] dark:text-[#8A8A86]"
-          >
+          <span class="text-xs font-medium text-[#6E6E6A] dark:text-[#8A8A86]">
             Kecepatan Motor (L / R)
           </span>
-          <span class="font-mono text-[10px] text-[#6E6E6A] dark:text-[#8A8A86]">
+          <span
+            class="font-mono text-[10px] text-[#6E6E6A] dark:text-[#8A8A86]"
+          >
             RPM
           </span>
         </div>
@@ -826,11 +848,11 @@
         </div>
       </div>
 
-      <!-- Kontrol Manual (Clean Minimalist D-Pad) -->
+      <!-- Kontrol Manual (Joystick / Tombol Web) -->
       <div
         class="p-4 rounded-xl bg-[#F7F7F5] dark:bg-[#1C1C1C] border border-[#E6E6E2]/80 dark:border-[#282828]"
       >
-        <div class="flex items-center justify-between mb-3.5">
+        <div class="flex items-center justify-between mb-3">
           <div>
             <h3 class="text-xs font-semibold">Kontrol Manual</h3>
             <p class="text-[11px] text-[#6E6E6A] dark:text-[#8A8A86]">
@@ -839,7 +861,11 @@
               {:else if estop}
                 Terkunci &middot; E-Stop Aktif
               {:else if mode !== "MANUAL"}
-                {mode === "AUTO" ? "Navigasi otonom aktif" : "Mode standby (IDLE)"}
+                {mode === "AUTO"
+                  ? "Navigasi otonom aktif"
+                  : "Mode standby (IDLE)"}
+              {:else if manualSource === "JOYSTICK"}
+                Sumber: Joystick Rexus Asta GX150 V2
               {:else}
                 Perintah aktif: {activeCommand}
               {/if}
@@ -859,150 +885,233 @@
               LOCKED
             {:else if mode !== "MANUAL"}
               {mode}
+            {:else if manualSource === "JOYSTICK"}
+              JOYSTICK
             {:else}
-              READY
+              WEB READY
             {/if}
           </span>
         </div>
 
-        <div class="flex justify-center py-1">
-          <div class="grid grid-cols-3 gap-2 w-[204px]">
-            <div></div>
-            <button
-              type="button"
-              aria-label="Maju"
-              disabled={!manualUnlocked}
-              onmousedown={() => setDriveCommand("UP")}
-              onmouseup={() => setDriveCommand("STOP")}
-              onmouseleave={() =>
-                activeCommand === "UP" && setDriveCommand("STOP")}
-              ontouchstart={(e) => {
-                e.preventDefault();
-                setDriveCommand("UP");
-              }}
-              ontouchend={() => setDriveCommand("STOP")}
-              class="dpad-btn h-12 rounded-xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#2C2C2C] hover:border-[#141413] dark:hover:border-[#F2F2F0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center transition-all shadow-2xs"
-            >
-              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                <path
-                  fill-rule="evenodd"
-                  d="M10 3a.75.75 0 01.55.24l3.25 3.5a.75.75 0 11-1.1 1.02L10 4.852 7.3 7.76a.75.75 0 01-1.1-1.02l3.25-3.5A.75.75 0 0110 3z"
-                  clip-rule="evenodd"
-                />
-              </svg>
-              <span
-                class="font-mono text-[9px] text-[#6E6E6A] dark:text-[#8A8A86]"
-              >
-                W
-              </span>
-            </button>
-            <div></div>
-
-            <button
-              type="button"
-              aria-label="Belok Kiri"
-              disabled={!manualUnlocked}
-              onmousedown={() => setDriveCommand("LEFT")}
-              onmouseup={() => setDriveCommand("STOP")}
-              onmouseleave={() =>
-                activeCommand === "LEFT" && setDriveCommand("STOP")}
-              ontouchstart={(e) => {
-                e.preventDefault();
-                setDriveCommand("LEFT");
-              }}
-              ontouchend={() => setDriveCommand("STOP")}
-              class="dpad-btn h-12 rounded-xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#2C2C2C] hover:border-[#141413] dark:hover:border-[#F2F2F0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center transition-all shadow-2xs"
-            >
-              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                <path
-                  fill-rule="evenodd"
-                  d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z"
-                  clip-rule="evenodd"
-                />
-              </svg>
-              <span
-                class="font-mono text-[9px] text-[#6E6E6A] dark:text-[#8A8A86]"
-              >
-                A
-              </span>
-            </button>
-
-            <button
-              type="button"
-              aria-label="Stop"
-              onclick={() => setDriveCommand("STOP")}
-              class="dpad-btn h-12 rounded-xl bg-[#FCECEB] dark:bg-[#3A1614] border border-[#F5C6C2] dark:border-[#632622] hover:bg-[#D94336] hover:text-white text-[#D94336] dark:text-[#F5B5B0] font-mono text-[10px] font-bold tracking-wider flex items-center justify-center transition-all"
-            >
-              STOP
-            </button>
-
-            <button
-              type="button"
-              aria-label="Belok Kanan"
-              disabled={!manualUnlocked}
-              onmousedown={() => setDriveCommand("RIGHT")}
-              onmouseup={() => setDriveCommand("STOP")}
-              onmouseleave={() =>
-                activeCommand === "RIGHT" && setDriveCommand("STOP")}
-              ontouchstart={(e) => {
-                e.preventDefault();
-                setDriveCommand("RIGHT");
-              }}
-              ontouchend={() => setDriveCommand("STOP")}
-              class="dpad-btn h-12 rounded-xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#2C2C2C] hover:border-[#141413] dark:hover:border-[#F2F2F0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center transition-all shadow-2xs"
-            >
-              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                <path
-                  fill-rule="evenodd"
-                  d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
-                  clip-rule="evenodd"
-                />
-              </svg>
-              <span
-                class="font-mono text-[9px] text-[#6E6E6A] dark:text-[#8A8A86]"
-              >
-                D
-              </span>
-            </button>
-
-            <div></div>
-            <button
-              type="button"
-              aria-label="Mundur"
-              disabled={!manualUnlocked}
-              onmousedown={() => setDriveCommand("DOWN")}
-              onmouseup={() => setDriveCommand("STOP")}
-              onmouseleave={() =>
-                activeCommand === "DOWN" && setDriveCommand("STOP")}
-              ontouchstart={(e) => {
-                e.preventDefault();
-                setDriveCommand("DOWN");
-              }}
-              ontouchend={() => setDriveCommand("STOP")}
-              class="dpad-btn h-12 rounded-xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#2C2C2C] hover:border-[#141413] dark:hover:border-[#F2F2F0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center transition-all shadow-2xs"
-            >
-              <span
-                class="font-mono text-[9px] text-[#6E6E6A] dark:text-[#8A8A86]"
-              >
-                S
-              </span>
-              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                <path
-                  fill-rule="evenodd"
-                  d="M10 17a.75.75 0 01-.55-.24l-3.25-3.5a.75.75 0 111.1-1.02L10 15.148l2.7-2.908a.75.75 0 111.1 1.02l-3.25 3.5A.75.75 0 0110 17z"
-                  clip-rule="evenodd"
-                />
-              </svg>
-            </button>
-            <div></div>
-          </div>
+        <!-- Pilihan Sumber Kontrol Manual: Joystick (default) vs Tombol Web -->
+        <div
+          class="grid grid-cols-2 gap-1 p-1 mb-3.5 rounded-xl bg-[#EAEAE6] dark:bg-[#141414] border border-[#E6E6E2] dark:border-[#262626]"
+          role="group"
+          aria-label="Sumber Kontrol Manual"
+        >
+          <button
+            type="button"
+            onclick={() => setManualSource("JOYSTICK")}
+            class="px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-semibold transition-all flex items-center justify-center gap-1.5 {manualSource ===
+            'JOYSTICK'
+              ? 'bg-white dark:bg-[#262626] text-[#141413] dark:text-[#F2F2F0] shadow-2xs'
+              : 'text-[#6E6E6A] dark:text-[#8A8A86] hover:text-[#141413] dark:hover:text-[#F2F2F0]'}"
+          >
+            <span
+              class="w-1.5 h-1.5 rounded-full {joyConnected
+                ? 'bg-[#1F8A5B] dark:bg-[#22A06B]'
+                : 'bg-[#A1A19D] dark:bg-[#555550]'}"
+            ></span>
+            Joystick
+          </button>
+          <button
+            type="button"
+            onclick={() => setManualSource("WEB")}
+            class="px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-semibold transition-all flex items-center justify-center gap-1.5 {manualSource ===
+            'WEB'
+              ? 'bg-white dark:bg-[#262626] text-[#141413] dark:text-[#F2F2F0] shadow-2xs'
+              : 'text-[#6E6E6A] dark:text-[#8A8A86] hover:text-[#141413] dark:hover:text-[#F2F2F0]'}"
+          >
+            Tombol Web
+          </button>
         </div>
 
-        <p
-          class="mt-3 text-center text-[10px] font-mono text-[#6E6E6A] dark:text-[#8A8A86]"
-        >
-          Gunakan tombol panah / WASD &middot; Spasi untuk STOP
-        </p>
+        {#if manualSource === "JOYSTICK"}
+          <div
+            class="rounded-xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#2C2C2C] p-3.5 text-center space-y-2"
+          >
+            <div class="flex items-center justify-center gap-2">
+              <span
+                class="w-2 h-2 rounded-full {joyConnected
+                  ? 'bg-[#1F8A5B] dark:bg-[#22A06B] animate-pulse'
+                  : 'bg-[#C97A16]'}"
+              ></span>
+              <span class="font-mono text-[11px] font-semibold">
+                {joyConnected
+                  ? "Rexus Asta GX150 V2 Terhubung"
+                  : "Menunggu Sinyal Joystick (/joy)"}
+              </span>
+            </div>
+            <p
+              class="text-[11px] text-[#6E6E6A] dark:text-[#8A8A86] leading-relaxed"
+            >
+              {#if mode === "MANUAL" && !estop}
+                Tahan <strong
+                  class="font-mono text-[#141413] dark:text-[#F2F2F0]"
+                >
+                  LB
+                </strong>
+                + gerakkan
+                <strong class="font-mono text-[#141413] dark:text-[#F2F2F0]">
+                  Analog Kiri
+                </strong>
+                untuk mengendalikan robot (<strong
+                  class="font-mono text-[#141413] dark:text-[#F2F2F0]"
+                >
+                  RB
+                </strong> untuk Turbo).
+              {:else}
+                Pindah ke mode <strong
+                  class="font-mono text-[#141413] dark:text-[#F2F2F0]"
+                >
+                  MANUAL
+                </strong> untuk mengaktifkan kendali joystick fisik.
+              {/if}
+            </p>
+            <p class="text-[10px] font-mono text-[#6E6E6A] dark:text-[#8A8A86]">
+              Tombol D-Pad &amp; keyboard Web dinonaktifkan agar tidak bentrok.
+            </p>
+          </div>
+        {:else}
+          <div class="flex justify-center py-1">
+            <div class="grid grid-cols-3 gap-2 w-[204px]">
+              <div></div>
+              <button
+                type="button"
+                aria-label="Maju"
+                disabled={!manualUnlocked}
+                onmousedown={() => setDriveCommand("UP")}
+                onmouseup={() => setDriveCommand("STOP")}
+                onmouseleave={() =>
+                  activeCommand === "UP" && setDriveCommand("STOP")}
+                ontouchstart={(e) => {
+                  e.preventDefault();
+                  setDriveCommand("UP");
+                }}
+                ontouchend={() => setDriveCommand("STOP")}
+                class="dpad-btn h-12 rounded-xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#2C2C2C] hover:border-[#141413] dark:hover:border-[#F2F2F0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center transition-all shadow-2xs"
+              >
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                  <path
+                    fill-rule="evenodd"
+                    d="M10 3a.75.75 0 01.55.24l3.25 3.5a.75.75 0 11-1.1 1.02L10 4.852 7.3 7.76a.75.75 0 01-1.1-1.02l3.25-3.5A.75.75 0 0110 3z"
+                    clip-rule="evenodd"
+                  />
+                </svg>
+                <span
+                  class="font-mono text-[9px] text-[#6E6E6A] dark:text-[#8A8A86]"
+                >
+                  W
+                </span>
+              </button>
+              <div></div>
+
+              <button
+                type="button"
+                aria-label="Belok Kiri"
+                disabled={!manualUnlocked}
+                onmousedown={() => setDriveCommand("LEFT")}
+                onmouseup={() => setDriveCommand("STOP")}
+                onmouseleave={() =>
+                  activeCommand === "LEFT" && setDriveCommand("STOP")}
+                ontouchstart={(e) => {
+                  e.preventDefault();
+                  setDriveCommand("LEFT");
+                }}
+                ontouchend={() => setDriveCommand("STOP")}
+                class="dpad-btn h-12 rounded-xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#2C2C2C] hover:border-[#141413] dark:hover:border-[#F2F2F0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center transition-all shadow-2xs"
+              >
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                  <path
+                    fill-rule="evenodd"
+                    d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z"
+                    clip-rule="evenodd"
+                  />
+                </svg>
+                <span
+                  class="font-mono text-[9px] text-[#6E6E6A] dark:text-[#8A8A86]"
+                >
+                  A
+                </span>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Stop"
+                onclick={() => setDriveCommand("STOP")}
+                class="dpad-btn h-12 rounded-xl bg-[#FCECEB] dark:bg-[#3A1614] border border-[#F5C6C2] dark:border-[#632622] hover:bg-[#D94336] hover:text-white text-[#D94336] dark:text-[#F5B5B0] font-mono text-[10px] font-bold tracking-wider flex items-center justify-center transition-all"
+              >
+                STOP
+              </button>
+
+              <button
+                type="button"
+                aria-label="Belok Kanan"
+                disabled={!manualUnlocked}
+                onmousedown={() => setDriveCommand("RIGHT")}
+                onmouseup={() => setDriveCommand("STOP")}
+                onmouseleave={() =>
+                  activeCommand === "RIGHT" && setDriveCommand("STOP")}
+                ontouchstart={(e) => {
+                  e.preventDefault();
+                  setDriveCommand("RIGHT");
+                }}
+                ontouchend={() => setDriveCommand("STOP")}
+                class="dpad-btn h-12 rounded-xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#2C2C2C] hover:border-[#141413] dark:hover:border-[#F2F2F0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center transition-all shadow-2xs"
+              >
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                  <path
+                    fill-rule="evenodd"
+                    d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
+                    clip-rule="evenodd"
+                  />
+                </svg>
+                <span
+                  class="font-mono text-[9px] text-[#6E6E6A] dark:text-[#8A8A86]"
+                >
+                  D
+                </span>
+              </button>
+
+              <div></div>
+              <button
+                type="button"
+                aria-label="Mundur"
+                disabled={!manualUnlocked}
+                onmousedown={() => setDriveCommand("DOWN")}
+                onmouseup={() => setDriveCommand("STOP")}
+                onmouseleave={() =>
+                  activeCommand === "DOWN" && setDriveCommand("STOP")}
+                ontouchstart={(e) => {
+                  e.preventDefault();
+                  setDriveCommand("DOWN");
+                }}
+                ontouchend={() => setDriveCommand("STOP")}
+                class="dpad-btn h-12 rounded-xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#2C2C2C] hover:border-[#141413] dark:hover:border-[#F2F2F0] disabled:opacity-40 disabled:cursor-not-allowed flex flex-col items-center justify-center transition-all shadow-2xs"
+              >
+                <span
+                  class="font-mono text-[9px] text-[#6E6E6A] dark:text-[#8A8A86]"
+                >
+                  S
+                </span>
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                  <path
+                    fill-rule="evenodd"
+                    d="M10 17a.75.75 0 01-.55-.24l-3.25-3.5a.75.75 0 111.1-1.02L10 15.148l2.7-2.908a.75.75 0 111.1 1.02l-3.25 3.5A.75.75 0 0110 17z"
+                    clip-rule="evenodd"
+                  />
+                </svg>
+              </button>
+              <div></div>
+            </div>
+          </div>
+
+          <p
+            class="mt-3 text-center text-[10px] font-mono text-[#6E6E6A] dark:text-[#8A8A86]"
+          >
+            Gunakan tombol panah / WASD &middot; Spasi untuk STOP
+          </p>
+        {/if}
       </div>
     </div>
   </aside>

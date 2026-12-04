@@ -12,7 +12,6 @@ import psutil
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
-
 from ros_bridge import ID_TO_WAYPOINT, RosBridgeManager
 
 app = FastAPI(title="AGV IoT Dashboard")
@@ -24,6 +23,8 @@ STATIC_DIR = BASE_DIR / "static"
 @dataclass
 class RobotState:
     mode: str = "IDLE"  # IDLE | MANUAL | AUTO
+    manual_source: str = "JOYSTICK"  # JOYSTICK | WEB (default: JOYSTICK)
+    joy_connected: bool = False
     estop: bool = False
     linear_vel: float = 0.0
     angular_vel: float = 0.0
@@ -56,6 +57,20 @@ def _ramp(current: float, target: float, max_step: float) -> float:
 state = RobotState()
 ros_bridge = RosBridgeManager()
 connected_clients: set[WebSocket] = set()
+
+
+def compute_control_mode() -> str:
+    if state.estop:
+        return "ESTOP"
+    if state.mode == "AUTO":
+        return "AUTO"
+    if state.mode == "MANUAL":
+        return "MANUAL_JOY" if state.manual_source == "JOYSTICK" else "MANUAL_WEB"
+    return "IDLE"
+
+
+def sync_control_mode() -> None:
+    ros_bridge.send_control_mode(compute_control_mode())
 
 
 def make_log(level: str, message: str) -> dict[str, Any]:
@@ -101,17 +116,22 @@ async def telemetry_loop() -> None:
     """Loop telemetri (ROS 2 bridge / fallback simulasi) & fail-safe watchdog."""
     t0 = time.monotonic()
     prev_tick = t0
+    last_mode_sync = 0.0
     while True:
         interval = 1.0 / max(1, min(state.telemetry_hz, 20))
-        if state.mode == "MANUAL" and not state.estop:
-            # Pastikan /cmd_vel dikirim <= 100ms agar serial_bridge_node tidak timeout (>250ms)
+        if state.mode == "MANUAL" and state.manual_source == "WEB" and not state.estop:
+            # Pastikan /cmd_vel_web dikirim <= 100ms agar serial_bridge_node tidak timeout (>250ms)
             interval = min(interval, 0.1)
         now = time.monotonic()
         dt = min(0.25, max(0.01, now - prev_tick))
         prev_tick = now
         elapsed = now - t0
 
-        # Teruskan event/log & input gamepad dari ROS 2 ke state Dashboard dan WebSocket
+        if now - last_mode_sync >= 1.0:
+            sync_control_mode()
+            last_mode_sync = now
+
+        # Teruskan event/log dari ROS 2 ke WebSocket
         for evt in ros_bridge.drain_events():
             evt_type = evt.get("type")
             if evt_type == "log":
@@ -126,11 +146,17 @@ async def telemetry_loop() -> None:
                     state.angular_vel = 0.0
                     ros_bridge.send_mission_control("ABORT")
                     ros_bridge.send_cmd_vel(0.0, 0.0)
-                    await broadcast(make_log("ERROR", "[Gamepad] EMERGENCY STOP DIAKTIFKAN!"))
+                    await broadcast(
+                        make_log("ERROR", "[Gamepad] EMERGENCY STOP DIAKTIFKAN!")
+                    )
                 elif act == "estop_off":
                     state.estop = False
-                    await broadcast(make_log("INFO", "[Gamepad] Emergency Stop dilepas."))
-                elif act in {"mode_manual", "mode_idle", "mode_auto"} and not state.estop:
+                    await broadcast(
+                        make_log("INFO", "[Gamepad] Emergency Stop dilepas.")
+                    )
+                elif (
+                    act in {"mode_manual", "mode_idle", "mode_auto"} and not state.estop
+                ):
                     new_mode = act.replace("mode_", "").upper()
                     state.mode = new_mode
                     state.failsafe_triggered = False
@@ -142,17 +168,28 @@ async def telemetry_loop() -> None:
                         state.angular_vel = 0.0
                         ros_bridge.send_mission_control("ABORT")
                         ros_bridge.send_cmd_vel(0.0, 0.0)
-                    await broadcast(make_log("INFO", f"[Gamepad] Mode operasi diubah ke {new_mode}."))
+                    await broadcast(
+                        make_log(
+                            "INFO", f"[Gamepad] Mode operasi diubah ke {new_mode}."
+                        )
+                    )
             elif evt_type == "gamepad_vel":
                 if evt.get("active") and not state.estop:
                     if state.mode != "MANUAL":
                         state.mode = "MANUAL"
                         ros_bridge.send_mission_control("ABORT")
-                        await broadcast(make_log("INFO", "[Gamepad] Deadman ditekan -> Mode diubah ke MANUAL."))
+                        await broadcast(
+                            make_log(
+                                "INFO",
+                                "[Gamepad] Deadman ditekan -> Mode diubah ke MANUAL.",
+                            )
+                        )
                     scale = 1.0 if evt.get("turbo") else 0.65
                     lin = float(evt.get("lin_norm", 0.0)) * state.max_speed * scale
                     ang = float(evt.get("ang_norm", 0.0)) * 1.2 * scale
-                    state.target_linear_vel = max(-state.max_speed, min(state.max_speed, lin))
+                    state.target_linear_vel = max(
+                        -state.max_speed, min(state.max_speed, lin)
+                    )
                     state.target_angular_vel = max(-1.5, min(1.5, ang))
                     state.last_cmd_time = now
                     state.failsafe_triggered = False
@@ -161,8 +198,8 @@ async def telemetry_loop() -> None:
                     state.target_angular_vel = 0.0
                     state.last_cmd_time = now
 
-        # Fail-safe Watchdog & velocity ramping pada mode MANUAL
-        if state.mode == "MANUAL":
+        # Fail-safe Watchdog & velocity ramping pada mode MANUAL + sumber WEB
+        if state.mode == "MANUAL" and state.manual_source == "WEB":
             if state.estop:
                 state.target_linear_vel = 0.0
                 state.target_angular_vel = 0.0
@@ -184,19 +221,31 @@ async def telemetry_loop() -> None:
                     if not state.failsafe_triggered:
                         state.failsafe_triggered = True
                         await broadcast(
-                            make_log("WARN", f"Fail-safe aktif: tidak ada perintah > {state.failsafe_timeout_ms}ms")
+                            make_log(
+                                "WARN",
+                                f"Fail-safe aktif: tidak ada perintah > {state.failsafe_timeout_ms}ms",
+                            )
                         )
                 else:
                     lin_rate = 0.60 if state.target_linear_vel == 0.0 else 0.25
                     ang_rate = 2.50 if state.target_angular_vel == 0.0 else 1.20
-                    state.linear_vel = round(_ramp(state.linear_vel, state.target_linear_vel, lin_rate * dt), 4)
-                    state.angular_vel = round(_ramp(state.angular_vel, state.target_angular_vel, ang_rate * dt), 4)
-                    # Kirim terus-menerus selama MANUAL aktif agar robot tidak berhenti setelah 250ms
+                    state.linear_vel = round(
+                        _ramp(state.linear_vel, state.target_linear_vel, lin_rate * dt),
+                        4,
+                    )
+                    state.angular_vel = round(
+                        _ramp(
+                            state.angular_vel, state.target_angular_vel, ang_rate * dt
+                        ),
+                        4,
+                    )
+                    # Kirim terus-menerus selama MANUAL (WEB) aktif agar robot tidak berhenti setelah 250ms
                     ros_bridge.send_cmd_vel(state.linear_vel, state.angular_vel)
 
         ros_snap = ros_bridge.get_snapshot()
         if ros_snap is not None:
             state.ros_active = True
+            state.joy_connected = bool(ros_snap.get("joy_connected", False))
             state.motor_rpm_left = ros_snap["rpm_left"]
             state.motor_rpm_right = ros_snap["rpm_right"]
             state.mission_state = ros_snap["mission_state"]
@@ -209,7 +258,7 @@ async def telemetry_loop() -> None:
                 state.pos_x = ros_snap["x"]
                 state.pos_y = ros_snap["y"]
                 state.heading_deg = ros_snap["heading"]
-                if state.mode != "MANUAL":
+                if state.mode != "MANUAL" or state.manual_source == "JOYSTICK":
                     state.linear_vel = ros_snap["linear"]
                     state.angular_vel = ros_snap["angular"]
         else:
@@ -223,10 +272,18 @@ async def telemetry_loop() -> None:
                 state.mission_state = "NAVIGATING"
                 state.linear_vel = round(0.65 + 0.15 * math.sin(elapsed * 0.8), 2)
                 state.angular_vel = round(0.2 * math.cos(elapsed * 0.5), 2)
-                state.heading_deg = (state.heading_deg + state.angular_vel * 8.0) % 360.0
+                state.heading_deg = (
+                    state.heading_deg + state.angular_vel * 8.0
+                ) % 360.0
                 rad = math.radians(state.heading_deg)
-                state.pos_x = max(0.5, min(9.5, state.pos_x + math.cos(rad) * state.linear_vel * interval))
-                state.pos_y = max(0.5, min(5.5, state.pos_y + math.sin(rad) * state.linear_vel * interval))
+                state.pos_x = max(
+                    0.5,
+                    min(9.5, state.pos_x + math.cos(rad) * state.linear_vel * interval),
+                )
+                state.pos_y = max(
+                    0.5,
+                    min(5.5, state.pos_y + math.sin(rad) * state.linear_vel * interval),
+                )
             elif state.mode == "IDLE":
                 state.mission_state = "IDLE"
                 state.linear_vel = 0.0
@@ -234,9 +291,17 @@ async def telemetry_loop() -> None:
             elif state.mode == "MANUAL":
                 state.mission_state = "MANUAL"
                 rad = math.radians(state.heading_deg)
-                state.heading_deg = (state.heading_deg + state.angular_vel * 25.0 * interval) % 360.0
-                state.pos_x = max(0.5, min(9.5, state.pos_x + math.cos(rad) * state.linear_vel * interval))
-                state.pos_y = max(0.5, min(5.5, state.pos_y + math.sin(rad) * state.linear_vel * interval))
+                state.heading_deg = (
+                    state.heading_deg + state.angular_vel * 25.0 * interval
+                ) % 360.0
+                state.pos_x = max(
+                    0.5,
+                    min(9.5, state.pos_x + math.cos(rad) * state.linear_vel * interval),
+                )
+                state.pos_y = max(
+                    0.5,
+                    min(5.5, state.pos_y + math.sin(rad) * state.linear_vel * interval),
+                )
 
             # Konversi kecepatan linear/angular -> estimasi RPM motor kiri & kanan
             base_rpm = state.linear_vel * 120.0
@@ -249,6 +314,8 @@ async def telemetry_loop() -> None:
                 "type": "telemetry",
                 "ts": time.time(),
                 "mode": state.mode,
+                "manual_source": state.manual_source,
+                "joy_connected": state.joy_connected,
                 "estop": state.estop,
                 "ros_active": state.ros_active,
                 "mission_state": state.mission_state,
@@ -292,8 +359,16 @@ async def on_shutdown() -> None:
 async def websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
     connected_clients.add(ws)
-    bridge_mode = "ROS 2 Bridge aktif" if ros_bridge.running else "Mode simulasi aktif (rclpy tidak terdeteksi)"
-    await ws.send_text(json.dumps(make_log("INFO", f"Dashboard terhubung ke Raspberry Pi 5 ({bridge_mode}).")))
+    bridge_mode = (
+        "ROS 2 Bridge aktif"
+        if ros_bridge.running
+        else "Mode simulasi aktif (rclpy tidak terdeteksi)"
+    )
+    await ws.send_text(
+        json.dumps(
+            make_log("INFO", f"Dashboard terhubung ke Raspberry Pi 5 ({bridge_mode}).")
+        )
+    )
 
     try:
         while True:
@@ -302,21 +377,31 @@ async def websocket_endpoint(ws: WebSocket) -> None:
             msg_type = msg.get("type")
 
             if msg_type == "ping":
-                await ws.send_text(json.dumps({"type": "pong", "client_ts": msg.get("client_ts")}))
+                await ws.send_text(
+                    json.dumps({"type": "pong", "client_ts": msg.get("client_ts")})
+                )
 
             elif msg_type == "estop":
                 active = bool(msg.get("active", True))
                 state.estop = active
+                sync_control_mode()
                 if active:
                     state.target_linear_vel = 0.0
                     state.target_angular_vel = 0.0
                     state.linear_vel = 0.0
                     state.angular_vel = 0.0
                     ros_bridge.send_mission_control("ABORT")
-                    ros_bridge.send_cmd_vel(0.0, 0.0)
-                    await broadcast(make_log("ERROR", "EMERGENCY STOP DIAKTIFKAN! Semua motor dihentikan."))
+                    ros_bridge.send_estop_stop()
+                    await broadcast(
+                        make_log(
+                            "ERROR",
+                            "EMERGENCY STOP DIAKTIFKAN! Semua motor dihentikan.",
+                        )
+                    )
                 else:
-                    await broadcast(make_log("INFO", "Emergency Stop dilepas. Siap dioperasikan."))
+                    await broadcast(
+                        make_log("INFO", "Emergency Stop dilepas. Siap dioperasikan.")
+                    )
 
             elif msg_type == "set_mode":
                 new_mode = str(msg.get("mode", "IDLE")).upper()
@@ -331,13 +416,58 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                         state.angular_vel = 0.0
                         ros_bridge.send_mission_control("ABORT")
                         ros_bridge.send_cmd_vel(0.0, 0.0)
-                    await broadcast(make_log("INFO", f"Mode operasi diubah ke {new_mode}."))
+                    sync_control_mode()
+                    if new_mode == "MANUAL":
+                        src_label = (
+                            "Joystick Rexus"
+                            if state.manual_source == "JOYSTICK"
+                            else "Tombol Web"
+                        )
+                        await broadcast(
+                            make_log(
+                                "INFO", f"Mode operasi diubah ke MANUAL ({src_label})."
+                            )
+                        )
+                    else:
+                        await broadcast(
+                            make_log("INFO", f"Mode operasi diubah ke {new_mode}.")
+                        )
+
+            elif msg_type == "set_manual_source":
+                new_source = str(msg.get("source", "JOYSTICK")).upper()
+                if new_source in {"JOYSTICK", "WEB"}:
+                    state.manual_source = new_source
+                    state.failsafe_triggered = False
+                    state.last_cmd_time = time.monotonic()
+                    state.target_linear_vel = 0.0
+                    state.target_angular_vel = 0.0
+                    state.linear_vel = 0.0
+                    state.angular_vel = 0.0
+                    ros_bridge.send_cmd_vel(0.0, 0.0)
+                    sync_control_mode()
+                    src_label = (
+                        "Joystick (Rexus Asta GX150 V2)"
+                        if new_source == "JOYSTICK"
+                        else "Tombol Web / Keyboard"
+                    )
+                    await broadcast(
+                        make_log(
+                            "INFO", f"Sumber kontrol manual diubah ke {src_label}."
+                        )
+                    )
 
             elif msg_type == "cmd_vel":
                 state.last_cmd_time = time.monotonic()
                 state.failsafe_triggered = False
-                if state.mode == "MANUAL" and not state.estop:
-                    lin = max(-state.max_speed, min(state.max_speed, float(msg.get("linear", 0.0))))
+                if (
+                    state.mode == "MANUAL"
+                    and state.manual_source == "WEB"
+                    and not state.estop
+                ):
+                    lin = max(
+                        -state.max_speed,
+                        min(state.max_speed, float(msg.get("linear", 0.0))),
+                    )
                     ang = max(-1.5, min(1.5, float(msg.get("angular", 0.0))))
                     state.target_linear_vel = lin
                     state.target_angular_vel = ang
@@ -352,16 +482,35 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                     if state.mode == "AUTO" and not state.estop:
                         sent_id = ros_bridge.send_mission_goal(wp_id)
                         if sent_id is not None:
-                            await broadcast(make_log("INFO", f"Target misi /mission/goal dikirim: {wp_id} (ID {sent_id})."))
+                            await broadcast(
+                                make_log(
+                                    "INFO",
+                                    f"Target misi /mission/goal dikirim: {wp_id} (ID {sent_id}).",
+                                )
+                            )
                         else:
-                            await broadcast(make_log("INFO", f"Target waypoint diubah ke {wp_id}."))
+                            await broadcast(
+                                make_log("INFO", f"Target waypoint diubah ke {wp_id}.")
+                            )
                     else:
-                        await broadcast(make_log("INFO", f"Target waypoint dipilih: {wp_id}."))
+                        await broadcast(
+                            make_log("INFO", f"Target waypoint dipilih: {wp_id}.")
+                        )
 
             elif msg_type == "update_config":
-                state.max_speed = max(0.2, min(3.0, float(msg.get("max_speed", state.max_speed))))
-                state.failsafe_timeout_ms = max(200, min(5000, int(msg.get("failsafe_timeout_ms", state.failsafe_timeout_ms))))
-                state.telemetry_hz = max(1, min(20, int(msg.get("telemetry_hz", state.telemetry_hz))))
+                state.max_speed = max(
+                    0.2, min(3.0, float(msg.get("max_speed", state.max_speed)))
+                )
+                state.failsafe_timeout_ms = max(
+                    200,
+                    min(
+                        5000,
+                        int(msg.get("failsafe_timeout_ms", state.failsafe_timeout_ms)),
+                    ),
+                )
+                state.telemetry_hz = max(
+                    1, min(20, int(msg.get("telemetry_hz", state.telemetry_hz)))
+                )
                 await broadcast(
                     make_log(
                         "INFO",
@@ -379,6 +528,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
 if STATIC_DIR.exists() and (STATIC_DIR / "index.html").exists():
     app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
 else:
+
     @app.get("/")
     async def missing_build() -> HTMLResponse:
         return HTMLResponse(

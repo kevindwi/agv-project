@@ -64,6 +64,7 @@ class LineFollowerNode(Node):
         self.declare_parameter("reacquire_error_threshold", 0.25)
         self.declare_parameter("reacquire_search_angle_rad", 0.60)
         self.declare_parameter("status_topic", "/line_follower/state")
+        self.declare_parameter("cmd_vel_topic", "/cmd_vel")
 
         self.linear_speed = float(self.get_parameter("linear_speed").value)
         self.slow_speed = float(self.get_parameter("slow_speed").value)
@@ -77,6 +78,7 @@ class LineFollowerNode(Node):
         )
         self.u_turn_angle_rad = float(self.get_parameter("u_turn_angle_rad").value)
         status_topic = str(self.get_parameter("status_topic").value)
+        cmd_vel_topic = str(self.get_parameter("cmd_vel_topic").value)
 
         # Sub-komponen modular
         self.pid = PIDController(
@@ -130,7 +132,7 @@ class LineFollowerNode(Node):
         self.last_debug_publish_time = 0.0
 
         # Publisher & Subscriber
-        self.cmd_vel_pub = self.create_publisher(Twist, "/cmd_vel", 10)
+        self.cmd_vel_pub = self.create_publisher(Twist, cmd_vel_topic, 10)
         self.debug_pub = self.create_publisher(Image, "/line_tracker/debug_image", 1)
         self.error_pub = self.create_publisher(Float32, "/line_follower/error", 10)
         self.status_pub = self.create_publisher(String, status_topic, 10)

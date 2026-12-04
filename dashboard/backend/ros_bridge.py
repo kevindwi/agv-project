@@ -67,13 +67,16 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
         self.mission_state = "IDLE"
         self.mission_waypoint_id = 1
         self.line_state = ""
+        self.last_joy_ts = 0.0
         self._last_aruco_id: int | None = None
         self._last_aruco_ts = 0.0
         self._prev_joy_buttons: list[int] = []
         self._joy_deadman_active = False
 
-        # Publishers (hanya memakai topik yang sudah ada di ros2_ws)
-        self.cmd_vel_pub = self.create_publisher(Twist, "/cmd_vel", 10)
+        # Publishers (terpisah per sumber agar tidak bentrok dengan joystick & auto via cmd_vel_mux_node)
+        self.cmd_vel_pub = self.create_publisher(Twist, "/cmd_vel_web", 10)
+        self.estop_cmd_vel_pub = self.create_publisher(Twist, "/cmd_vel", 10)
+        self.control_mode_pub = self.create_publisher(String, "/agv/control_mode", 10)
         self.mission_ctrl_pub = self.create_publisher(String, "/mission/control", 10)
         self.mission_goal_pub = self.create_publisher(Int32, "/mission/goal", 10)
 
@@ -124,6 +127,10 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
         if changed and val:
             level = "WARN" if val in {"LINE_LOST", "TURN_FAILED"} else "INFO"
             self._emit_log(level, f"[LineFollower] Status: {val}")
+
+    def _on_joy(self, _msg: Joy) -> None:
+        with self._lock:
+            self.last_joy_ts = time.monotonic()
 
     def _on_mission_state(self, msg: Any) -> None:
         m_state = str(msg.state).strip().upper()
@@ -234,6 +241,7 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
                 "mission_state": self.mission_state,
                 "mission_waypoint_id": self.mission_waypoint_id,
                 "line_state": self.line_state,
+                "joy_connected": (now - self.last_joy_ts) <= 3.0,
             }
 
     def publish_cmd_vel(self, linear_x: float, angular_z: float) -> None:
@@ -241,6 +249,14 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
         msg.linear.x = float(linear_x)
         msg.angular.z = float(angular_z)
         self.cmd_vel_pub.publish(msg)
+
+    def publish_control_mode(self, mode_str: str) -> None:
+        self.control_mode_pub.publish(String(data=mode_str.strip().upper()))
+
+    def publish_estop_stop(self) -> None:
+        stop_msg = Twist()
+        self.cmd_vel_pub.publish(stop_msg)
+        self.estop_cmd_vel_pub.publish(stop_msg)
 
     def publish_mission_control(self, command: str) -> None:
         self.mission_ctrl_pub.publish(String(data=command.upper()))
@@ -305,7 +321,8 @@ class RosBridgeManager:
         self.running = False
         if self._node is not None:
             try:
-                self._node.publish_cmd_vel(0.0, 0.0)
+                self._node.publish_control_mode("IDLE")
+                self._node.publish_estop_stop()
             except Exception:
                 pass
         if self._thread is not None and self._thread.is_alive():
@@ -343,6 +360,14 @@ class RosBridgeManager:
     def send_cmd_vel(self, linear_x: float, angular_z: float) -> None:
         if self.running and self._node is not None:
             self._node.publish_cmd_vel(linear_x, angular_z)
+
+    def send_control_mode(self, mode_str: str) -> None:
+        if self.running and self._node is not None:
+            self._node.publish_control_mode(mode_str)
+
+    def send_estop_stop(self) -> None:
+        if self.running and self._node is not None:
+            self._node.publish_estop_stop()
 
     def send_mission_control(self, command: str) -> None:
         if self.running and self._node is not None:
