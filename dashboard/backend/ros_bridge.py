@@ -159,30 +159,40 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
             self._emit_log("INFO", f"[ArUco] Marker ID {marker_id} terdeteksi ({dist:.2f} m)")
 
     def _on_joy(self, msg: Any) -> None:
-        """Terjemahkan input gamepad Rexus Asta GX150 V2 (XInput) ke antrean event Dashboard."""
+        """Terjemahkan input gamepad Rexus Asta GX150 V2 (auto-detect HID 15 tombol / XInput 11 tombol)."""
         with self._lock:
             self.last_joy_ts = time.monotonic()
         buttons = [int(b) for b in msg.buttons]
         axes = [float(a) for a in msg.axes]
+
+        # Auto-detect mapping tombol: HID/Android (15 tombol: LB=6, RB=7) vs XInput (11 tombol: LB=4, RB=5)
+        if len(buttons) >= 14:
+            btn_b, btn_x, btn_y = 1, 3, 4
+            btn_lb, btn_rb = 6, 7
+            btn_back, btn_start = 10, 11
+        else:
+            btn_b, btn_x, btn_y = 1, 2, 3
+            btn_lb, btn_rb = 4, 5
+            btn_back, btn_start = 6, 7
 
         def pressed(idx: int) -> bool:
             cur = buttons[idx] if idx < len(buttons) else 0
             prv = self._prev_joy_buttons[idx] if idx < len(self._prev_joy_buttons) else 0
             return cur == 1 and prv == 0
 
-        if pressed(1):  # Tombol B -> E-STOP
+        if pressed(btn_b):  # Tombol B -> E-STOP
             self._events.put({"type": "gamepad_action", "action": "estop_on"})
-        elif pressed(2):  # Tombol X -> Lepas E-STOP
+        elif pressed(btn_x):  # Tombol X -> Lepas E-STOP
             self._events.put({"type": "gamepad_action", "action": "estop_off"})
-        elif pressed(3):  # Tombol Y -> Mode AUTO
+        elif pressed(btn_y):  # Tombol Y -> Mode AUTO
             self._events.put({"type": "gamepad_action", "action": "mode_auto"})
-        elif pressed(6):  # Tombol Back -> Mode IDLE
+        elif pressed(btn_back):  # Tombol Back -> Mode IDLE
             self._events.put({"type": "gamepad_action", "action": "mode_idle"})
-        elif pressed(7):  # Tombol Start -> Mode MANUAL
+        elif pressed(btn_start):  # Tombol Start -> Mode MANUAL
             self._events.put({"type": "gamepad_action", "action": "mode_manual"})
 
-        lb = (buttons[4] == 1) if len(buttons) > 4 else False
-        rb = (buttons[5] == 1) if len(buttons) > 5 else False
+        lb = (buttons[btn_lb] == 1) if len(buttons) > btn_lb else False
+        rb = (buttons[btn_rb] == 1) if len(buttons) > btn_rb else False
         deadman = lb or rb
 
         if deadman:

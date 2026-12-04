@@ -100,25 +100,35 @@ class JoyTeleopNode(Node):
         axes = list(msg.axes)
         self.last_joy_time = time.monotonic()
 
-        if self._btn_pressed(buttons, self.BTN_B_ESTOP):
+        # Auto-detect mapping tombol: HID/Android (15 tombol: LB=6, RB=7) vs XInput (11 tombol: LB=4, RB=5)
+        if len(buttons) >= 14:
+            btn_b, btn_x = 1, 3
+            btn_lb, btn_rb = 6, 7
+            btn_back, btn_start = 10, 11
+        else:
+            btn_b, btn_x = self.BTN_B_ESTOP, self.BTN_X_RELEASE
+            btn_lb, btn_rb = self.BTN_LB_NORMAL, self.BTN_RB_TURBO
+            btn_back, btn_start = self.BTN_BACK_IDLE, self.BTN_START_MANUAL
+
+        if self._btn_pressed(buttons, btn_b):
             self.estop = True
             self.manual_enabled = False
             self._stop_immediately("ABORT")
             self.get_logger().error("[Gamepad] EMERGENCY STOP DIAKTIFKAN!")
-        elif self._btn_pressed(buttons, self.BTN_X_RELEASE):
+        elif self._btn_pressed(buttons, btn_x):
             self.estop = False
             self.get_logger().info("[Gamepad] Emergency Stop dilepas.")
-        elif self._btn_pressed(buttons, self.BTN_START_MANUAL) and not self.estop:
+        elif self._btn_pressed(buttons, btn_start) and not self.estop:
             self.manual_enabled = True
             self._stop_immediately("ABORT")
             self.get_logger().info("[Gamepad] Mode MANUAL aktif.")
-        elif self._btn_pressed(buttons, self.BTN_BACK_IDLE):
+        elif self._btn_pressed(buttons, btn_back):
             self.manual_enabled = False
             self._stop_immediately("ABORT")
             self.get_logger().info("[Gamepad] Kembali ke mode IDLE.")
 
-        lb = (buttons[self.BTN_LB_NORMAL] == 1) if len(buttons) > self.BTN_LB_NORMAL else False
-        rb = (buttons[self.BTN_RB_TURBO] == 1) if len(buttons) > self.BTN_RB_TURBO else False
+        lb = (buttons[btn_lb] == 1) if len(buttons) > btn_lb else False
+        rb = (buttons[btn_rb] == 1) if len(buttons) > btn_rb else False
         deadman = lb or rb
 
         if deadman and not self.estop:
