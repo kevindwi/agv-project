@@ -3,7 +3,7 @@
 import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
@@ -31,12 +31,18 @@ def generate_launch_description():
         description="Aktifkan node joystick Rexus Asta GX150 V2",
     )
 
-    core_nodes = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(core_launch),
-        launch_arguments={
-            "use_imu": LaunchConfiguration("use_imu"),
-            "use_joy": "false",
-        }.items(),
+    # scoped=True penting agar argumen use_joy="false" di agv_core tidak menimpa use_joy di file ini!
+    core_nodes = GroupAction(
+        scoped=True,
+        actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(core_launch),
+                launch_arguments={
+                    "use_imu": LaunchConfiguration("use_imu"),
+                    "use_joy": "false",
+                }.items(),
+            )
+        ],
     )
 
     odometry_node = Node(
@@ -88,13 +94,13 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration("use_joy")),
     )
 
-    teleop_joy_node = Node(
-        package="teleop_twist_joy",
-        executable="teleop_node",
-        name="teleop_twist_joy_node",
+    # Fallback teleop jika backend Dashboard tidak aktif; otomatis mengalah saat agv_dashboard_bridge aktif
+    joy_teleop_node = Node(
+        package="agv_bringup",
+        executable="joy_teleop_node",
+        name="joy_teleop_node",
         output="screen",
-        parameters=[joy_config],
-        remappings=[("cmd_vel", "/cmd_vel_joy")],
+        parameters=[joy_config, {"cmd_vel_topic": "/cmd_vel_joy"}],
         condition=IfCondition(LaunchConfiguration("use_joy")),
     )
 
@@ -108,5 +114,5 @@ def generate_launch_description():
         mission_controller_node,
         cmd_vel_mux_node,
         joy_node,
-        teleop_joy_node,
+        joy_teleop_node,
     ])
