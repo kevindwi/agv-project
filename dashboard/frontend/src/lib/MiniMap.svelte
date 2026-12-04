@@ -7,6 +7,7 @@
     estop = false,
     darkMode = false,
     expanded = false,
+    selectable = false,
     onToggleExpand = () => {},
     onSelectWaypoint = () => {},
   } = $props();
@@ -39,7 +40,7 @@
   }
 
   function handleCanvasClick(e) {
-    if (!canvasEl) return;
+    if (!selectable || !canvasEl) return;
     const rect = canvasEl.getBoundingClientRect();
     const cx = e.clientX - rect.left;
     const cy = e.clientY - rect.top;

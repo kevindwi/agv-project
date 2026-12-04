@@ -1,15 +1,21 @@
-export function createAgvSocket({ onStatus, onTelemetry, onLog, onLatency }) {
+export function createAgvSocket({ host = '', onStatus, onTelemetry, onLog, onLatency }) {
   let ws = null;
   let reconnectTimer = null;
   let pingTimer = null;
   let closedByUser = false;
+  let targetHost = (host || '').trim();
 
   function getWsUrl() {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${proto}//${window.location.host}/ws`;
+    const resolvedHost = targetHost || window.location.host;
+    return `${proto}//${resolvedHost}/ws`;
   }
 
   function connect() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
     onStatus('CONNECTING');
     ws = new WebSocket(getWsUrl());
 
@@ -69,6 +75,22 @@ export function createAgvSocket({ onStatus, onTelemetry, onLog, onLatency }) {
     }
   }
 
+  function reconnect(newHost) {
+    targetHost = (newHost || '').trim();
+    stopPingLoop();
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (ws) {
+      ws.onclose = null;
+      ws.close();
+      ws = null;
+    }
+    closedByUser = false;
+    connect();
+  }
+
   function destroy() {
     closedByUser = true;
     stopPingLoop();
@@ -78,5 +100,5 @@ export function createAgvSocket({ onStatus, onTelemetry, onLog, onLatency }) {
 
   connect();
 
-  return { send, destroy };
+  return { send, reconnect, destroy };
 }

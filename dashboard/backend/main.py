@@ -71,6 +71,7 @@ def compute_control_mode() -> str:
 
 def sync_control_mode() -> None:
     ros_bridge.send_control_mode(compute_control_mode())
+    ros_bridge.send_limits(state.max_speed, state.failsafe_timeout_ms)
 
 
 def make_log(level: str, message: str) -> dict[str, Any]:
@@ -474,32 +475,27 @@ async def websocket_endpoint(ws: WebSocket) -> None:
 
             elif msg_type == "set_waypoint":
                 wp_id = str(msg.get("waypoint_id", "")).strip()
-                if wp_id:
+                if wp_id and state.mode == "AUTO" and not state.estop:
                     state.active_waypoint = wp_id
-                    if state.mode == "AUTO" and not state.estop:
-                        sent_id = ros_bridge.send_mission_goal(wp_id)
-                        if sent_id is not None:
-                            await broadcast(
-                                make_log(
-                                    "INFO",
-                                    f"Target misi /mission/goal dikirim: {wp_id} (ID {sent_id}).",
-                                )
+                    sent_id = ros_bridge.send_mission_goal(wp_id)
+                    if sent_id is not None:
+                        await broadcast(
+                            make_log(
+                                "INFO",
+                                f"Target misi /mission/goal dikirim: {wp_id} (ID {sent_id}).",
                             )
-                        else:
-                            await broadcast(
-                                make_log("INFO", f"Target waypoint diubah ke {wp_id}.")
-                            )
+                        )
                     else:
                         await broadcast(
-                            make_log("INFO", f"Target waypoint dipilih: {wp_id}.")
+                            make_log("INFO", f"Target waypoint diubah ke {wp_id}.")
                         )
 
             elif msg_type == "update_config":
                 state.max_speed = max(
-                    0.2, min(3.0, float(msg.get("max_speed", state.max_speed)))
+                    0.1, min(3.0, float(msg.get("max_speed", state.max_speed)))
                 )
                 state.failsafe_timeout_ms = max(
-                    200,
+                    100,
                     min(
                         5000,
                         int(msg.get("failsafe_timeout_ms", state.failsafe_timeout_ms)),
@@ -508,6 +504,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                 state.telemetry_hz = max(
                     1, min(20, int(msg.get("telemetry_hz", state.telemetry_hz)))
                 )
+                ros_bridge.send_limits(state.max_speed, state.failsafe_timeout_ms)
                 await broadcast(
                     make_log(
                         "INFO",

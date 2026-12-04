@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from "svelte";
   import { createAgvSocket } from "./lib/ws.js";
   import MiniMap from "./lib/MiniMap.svelte";
+  import UPlotChart from "./lib/UPlotChart.svelte";
 
   let connStatus = $state("OFFLINE"); // ONLINE | CONNECTING | OFFLINE
   let latencyMs = $state(null);
@@ -36,14 +37,20 @@
     max_speed: 0.3,
     failsafe_timeout_ms: 800,
     telemetry_hz: 10,
-    node_ip: "192.168.1.50:8000",
+    node_ip: "",
   });
   let draftConfig = $state({
     max_speed: 0.3,
     failsafe_timeout_ms: 800,
     telemetry_hz: 10,
-    node_ip: "192.168.1.50:8000",
+    node_ip: "",
   });
+
+  // Buffer data grafik telemetri (60 sampel terakhir)
+  let chartData = $state([[], [], []]);
+  let doneWaypoints = new Set(["CP1"]);
+  let prevMissionState = "IDLE";
+  let prevActiveWaypoint = "CP1";
 
   // Live Event / Error Log
   let logFilter = $state("ALL");
@@ -82,6 +89,9 @@
       !estop &&
       mode === "MANUAL" &&
       manualSource === "WEB",
+  );
+  let autoWaypointUnlocked = $derived(
+    connStatus === "ONLINE" && !estop && mode === "AUTO",
   );
   let failsafeAlert = $derived(
     failsafeTriggered || estop || connStatus !== "ONLINE",
@@ -192,10 +202,11 @@
   }
 
   function selectWaypoint(wpId) {
+    if (!autoWaypointUnlocked) return;
     waypoints = waypoints.map((w) => {
       if (w.id === wpId) return { ...w, status: "ACTIVE" };
-      if (w.status === "ACTIVE") return { ...w, status: "PENDING" };
-      return w;
+      if (doneWaypoints.has(w.id)) return { ...w, status: "DONE" };
+      return { ...w, status: "PENDING" };
     });
     pose = { ...pose, active_waypoint: wpId };
     socket?.send({ type: "set_waypoint", waypoint_id: wpId });
@@ -207,13 +218,30 @@
   }
 
   function saveConfig() {
-    config.node_ip = draftConfig.node_ip;
+    const nextHost = String(draftConfig.node_ip || "").trim();
+    const hostChanged = nextHost !== config.node_ip;
+    config.node_ip = nextHost;
+    if (nextHost) {
+      localStorage.setItem("agv_node_ip", nextHost);
+    } else {
+      localStorage.removeItem("agv_node_ip");
+    }
+
     socket?.send({
       type: "update_config",
       max_speed: Number(draftConfig.max_speed),
       failsafe_timeout_ms: Number(draftConfig.failsafe_timeout_ms),
       telemetry_hz: Number(draftConfig.telemetry_hz),
     });
+
+    if (hostChanged) {
+      socket?.reconnect(nextHost);
+      pushLog({
+        ts: Date.now() / 1000,
+        level: "INFO",
+        message: `Menghubungkan ulang WebSocket ke ${nextHost || window.location.host}...`,
+      });
+    }
     showConfig = false;
   }
 
@@ -282,11 +310,16 @@
     const savedTheme = localStorage.getItem("agv_theme") || "light";
     applyTheme(savedTheme);
 
+    const savedHost = localStorage.getItem("agv_node_ip") || window.location.host;
+    config.node_ip = savedHost;
+    draftConfig.node_ip = savedHost;
+
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
     window.addEventListener("blur", handleWindowBlur);
 
     socket = createAgvSocket({
+      host: localStorage.getItem("agv_node_ip") || "",
       onStatus: (s) => (connStatus = s),
       onLatency: (ms) => (latencyMs = ms),
       onLog: (entry) => pushLog(entry),
@@ -296,19 +329,53 @@
         joyConnected = Boolean(t.joy_connected);
         estop = t.estop;
         rosActive = Boolean(t.ros_active);
-        missionState = t.mission_state || "IDLE";
+        const nextMissionState = t.mission_state || "IDLE";
+        missionState = nextMissionState;
         failsafeTriggered = t.failsafe_triggered;
         speed = t.speed;
         pose = t.pose;
         rpi = t.rpi;
-        if (t.pose?.active_waypoint) {
+
+        // Update grafik telemetri (60 sampel terakhir)
+        const tsSec = t.ts || Date.now() / 1000;
+        const avgRpm =
+          (Math.abs(t.speed?.rpm_left || 0) + Math.abs(t.speed?.rpm_right || 0)) /
+          2;
+        const nextTs = [...chartData[0], tsSec].slice(-60);
+        const nextLin = [...chartData[1], Number(t.speed?.linear || 0)].slice(-60);
+        const nextRpm = [...chartData[2], Number(avgRpm.toFixed(1))].slice(-60);
+        chartData = [nextTs, nextLin, nextRpm];
+
+        // Update status waypoint DONE / ACTIVE / PENDING secara real-time
+        const curWp = t.pose?.active_waypoint;
+        const wasRunning = ["NAVIGATING", "CREEPING", "TURNING", "TRANSIT"].includes(
+          prevMissionState,
+        );
+        const isRunning = ["NAVIGATING", "CREEPING", "TURNING", "TRANSIT"].includes(
+          nextMissionState,
+        );
+
+        if (curWp) {
+          if (isRunning && prevActiveWaypoint && prevActiveWaypoint !== curWp) {
+            doneWaypoints.add(prevActiveWaypoint);
+          }
+          if (
+            (wasRunning && (nextMissionState === "IDLE" || nextMissionState === "ARRIVED")) ||
+            nextMissionState === "ARRIVED"
+          ) {
+            doneWaypoints.add(curWp);
+          }
+
           waypoints = waypoints.map((w) => {
-            if (w.id === t.pose.active_waypoint)
-              return { ...w, status: "ACTIVE" };
-            if (w.status === "ACTIVE") return { ...w, status: "PENDING" };
-            return w;
+            if (isRunning && w.id === curWp) return { ...w, status: "ACTIVE" };
+            if (doneWaypoints.has(w.id)) return { ...w, status: "DONE" };
+            if (!isRunning && w.id === curWp) return { ...w, status: "DONE" };
+            return { ...w, status: "PENDING" };
           });
+          prevActiveWaypoint = curWp;
         }
+        prevMissionState = nextMissionState;
+
         if (t.config && !showConfig) {
           config = { ...config, ...t.config };
         }
@@ -553,6 +620,7 @@
       {estop}
       darkMode={theme === "dark"}
       expanded={mapExpanded}
+      selectable={autoWaypointUnlocked}
       onToggleExpand={() => (mapExpanded = !mapExpanded)}
       onSelectWaypoint={selectWaypoint}
     />
@@ -569,7 +637,11 @@
               Status Waypoint
             </h2>
             <p class="text-[11px] text-[#6E6E6A] dark:text-[#8A8A86]">
-              Klik waypoint untuk memilih target navigasi
+              {#if autoWaypointUnlocked}
+                Klik waypoint untuk mengirim target navigasi
+              {:else}
+                Pindah ke mode AUTO untuk memilih target waypoint
+              {/if}
             </p>
           </div>
           <div class="flex items-center gap-1.5">
@@ -592,10 +664,11 @@
             {@const isSelected = wp.id === pose.active_waypoint}
             <button
               type="button"
+              disabled={!autoWaypointUnlocked}
               onclick={() => selectWaypoint(wp.id)}
-              class="w-full text-left p-2.5 rounded-xl border transition-all flex items-center justify-between gap-2 {isSelected
+              class="w-full text-left p-2.5 rounded-xl border transition-all flex items-center justify-between gap-2 disabled:opacity-60 disabled:cursor-not-allowed {isSelected
                 ? 'bg-[#F7F7F5] dark:bg-[#1C1C1C] border-[#141413]/30 dark:border-[#F2F2F0]/30'
-                : 'bg-white dark:bg-[#151515] border-[#E6E6E2] dark:border-[#262626] hover:bg-[#F7F7F5] dark:hover:bg-[#1C1C1C]'}"
+                : 'bg-white dark:bg-[#151515] border-[#E6E6E2] dark:border-[#262626] hover:enabled:bg-[#F7F7F5] dark:hover:enabled:bg-[#1C1C1C]'}"
             >
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
@@ -692,6 +765,28 @@
           {/if}
         </div>
       </div>
+    </div>
+
+    <!-- GRAFIK TELEMETRI REAL-TIME (Kecepatan Linear & Rata-rata RPM) -->
+    <div
+      class="rounded-2xl bg-white dark:bg-[#151515] border border-[#E6E6E2] dark:border-[#262626] p-4 sm:p-5 transition-colors"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h2 class="text-sm font-semibold tracking-tight">
+            Grafik Telemetri Real-Time
+          </h2>
+          <p class="text-[11px] text-[#6E6E6A] dark:text-[#8A8A86]">
+            Kecepatan linear (m/s) &amp; rata-rata kecepatan motor (RPM)
+          </p>
+        </div>
+        <span
+          class="px-2.5 py-1 rounded-lg bg-[#F7F7F5] dark:bg-[#1C1C1C] border border-[#E6E6E2] dark:border-[#282828] font-mono text-[10px] text-[#6E6E6A] dark:text-[#8A8A86] tabular-nums"
+        >
+          {chartData[0].length} sampel
+        </span>
+      </div>
+      <UPlotChart data={chartData} darkMode={theme === "dark"} />
     </div>
   </section>
 

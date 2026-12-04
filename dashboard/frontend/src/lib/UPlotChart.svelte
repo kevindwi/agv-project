@@ -1,15 +1,25 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
   import uPlot from 'uplot';
+  import 'uplot/dist/uPlot.min.css';
 
-  let { data = [[], [], []] } = $props();
+  let { data = [[], [], []], darkMode = false } = $props();
 
   let container;
   let chart = null;
   let resizeObserver = null;
 
-  onMount(() => {
-    const width = container.clientWidth || 400;
+  function buildChart() {
+    if (!container) return;
+    chart?.destroy();
+
+    const width = Math.max(240, container.clientWidth || 400);
+    const axisStroke = darkMode ? '#8A8A86' : '#6E6E6A';
+    const gridStroke = darkMode ? 'rgba(255, 255, 255, 0.06)' : 'rgba(20, 20, 19, 0.07)';
+    const linStroke = darkMode ? '#22A06B' : '#1F8A5B';
+    const linFill = darkMode ? 'rgba(34, 160, 107, 0.12)' : 'rgba(31, 138, 91, 0.10)';
+    const rpmStroke = darkMode ? '#F2F2F0' : '#141413';
+
     const opts = {
       width,
       height: 170,
@@ -20,18 +30,18 @@
       },
       axes: [
         {
-          stroke: '#78716c',
-          grid: { stroke: 'rgba(215, 209, 176, 0.08)' },
+          stroke: axisStroke,
+          grid: { stroke: gridStroke },
         },
         {
-          stroke: '#D7D1B0',
+          stroke: linStroke,
           label: 'm/s',
-          grid: { stroke: 'rgba(215, 209, 176, 0.08)' },
+          grid: { stroke: gridStroke },
         },
         {
           side: 1,
           scale: 'rpm',
-          stroke: '#a8a29e',
+          stroke: rpmStroke,
           label: 'RPM',
           grid: { show: false },
         },
@@ -40,20 +50,25 @@
         {},
         {
           label: 'Linear (m/s)',
-          stroke: '#D7D1B0',
+          stroke: linStroke,
           width: 2,
-          fill: 'rgba(215, 209, 176, 0.10)',
+          fill: linFill,
         },
         {
           label: 'Motor Avg (RPM)',
           scale: 'rpm',
-          stroke: '#ffffff',
+          stroke: rpmStroke,
           width: 1.5,
         },
       ],
     };
 
-    chart = new uPlot(opts, data, container);
+    const initialData = data && data[0]?.length > 0 ? data : [[Math.floor(Date.now() / 1000)], [0], [0]];
+    chart = new uPlot(opts, initialData, container);
+  }
+
+  onMount(() => {
+    buildChart();
 
     resizeObserver = new ResizeObserver((entries) => {
       if (!chart) return;
@@ -65,6 +80,14 @@
       }
     });
     resizeObserver.observe(container);
+  });
+
+  $effect(() => {
+    // Recreate chart when light/dark theme toggles
+    void darkMode;
+    if (container) {
+      buildChart();
+    }
   });
 
   $effect(() => {

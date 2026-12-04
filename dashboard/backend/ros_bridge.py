@@ -13,7 +13,7 @@ try:
     from rclpy.executors import MultiThreadedExecutor
     from rclpy.node import Node
     from sensor_msgs.msg import Joy
-    from std_msgs.msg import Int32, Int64MultiArray, String
+    from std_msgs.msg import Float32, Int32, Int64MultiArray, String
 
     try:
         from agv_interfaces.msg import ArucoDetection, MissionState
@@ -77,6 +77,8 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
         self.cmd_vel_pub = self.create_publisher(Twist, "/cmd_vel_web", 10)
         self.estop_cmd_vel_pub = self.create_publisher(Twist, "/cmd_vel", 10)
         self.control_mode_pub = self.create_publisher(String, "/agv/control_mode", 10)
+        self.max_speed_pub = self.create_publisher(Float32, "/agv/max_speed", 10)
+        self.failsafe_pub = self.create_publisher(Int32, "/agv/failsafe_timeout_ms", 10)
         self.mission_ctrl_pub = self.create_publisher(String, "/mission/control", 10)
         self.mission_goal_pub = self.create_publisher(Int32, "/mission/goal", 10)
 
@@ -251,6 +253,10 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
     def publish_control_mode(self, mode_str: str) -> None:
         self.control_mode_pub.publish(String(data=mode_str.strip().upper()))
 
+    def publish_limits(self, max_speed: float, failsafe_timeout_ms: int) -> None:
+        self.max_speed_pub.publish(Float32(data=float(max_speed)))
+        self.failsafe_pub.publish(Int32(data=int(failsafe_timeout_ms)))
+
     def publish_estop_stop(self) -> None:
         stop_msg = Twist()
         self.cmd_vel_pub.publish(stop_msg)
@@ -362,6 +368,10 @@ class RosBridgeManager:
     def send_control_mode(self, mode_str: str) -> None:
         if self.running and self._node is not None:
             self._node.publish_control_mode(mode_str)
+
+    def send_limits(self, max_speed: float, failsafe_timeout_ms: int) -> None:
+        if self.running and self._node is not None:
+            self._node.publish_limits(max_speed, failsafe_timeout_ms)
 
     def send_estop_stop(self) -> None:
         if self.running and self._node is not None:
