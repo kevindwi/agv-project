@@ -1,0 +1,120 @@
+# Konfigurasi lapisan persepsi, supervisor, multiplexer, & kontrol gerak
+
+vision_node:
+  ros__parameters:
+    image_topic: "/camera/image_raw"
+    line_topic: "/perception/line"
+    marker_topic: "/perception/markers"
+    line_debug_topic: "/line_tracker/debug_image"
+    aruco_debug_topic: "/aruco/debug_image"
+    processing_fps: 20.0
+    debug_publish_rate_hz: 10.0
+    # ROI deteksi garis (fraksi dimensi frame)
+    roi_top_ratio: 0.70
+    roi_bottom_ratio: 0.90
+    roi_left_ratio: 0.20
+    roi_right_ratio: 0.80
+    # Deteksi ArUco DICT_4X4_50 (matriks kalibrasi untuk resolusi 320x240)
+    dictionary_id: 0
+    marker_length_m: 0.10
+    camera_matrix:
+      [
+        395.8151997816417,
+        0.0,
+        149.20168197776022,
+        0.0,
+        396.71266351499925,
+        106.59178805765247,
+        0.0,
+        0.0,
+        1.0,
+      ]
+    distortion_coefficients:
+      [
+        -0.11057324510626881,
+        3.154720998614776,
+        -0.008027824721255019,
+        -0.005371195079737162,
+        -16.008392043727394,
+      ]
+
+agv_supervisor_node:
+  ros__parameters:
+    initial_mode: "IDLE"
+    initial_manual_source: "JOYSTICK"
+    max_linear_speed: 0.30
+    max_angular_speed: 1.20
+    normal_speed_ratio: 0.65
+    failsafe_timeout_ms: 800
+    joy_timeout_sec: 3.0
+
+cmd_vel_mux_node:
+  ros__parameters:
+    output_topic: "/cmd_vel"
+    auto_topic: "/cmd_vel_auto"
+    joy_topic: "/cmd_vel_joy"
+    web_topic: "/cmd_vel_web"
+    mode_topic: "/agv/control_mode"
+    max_linear_speed: 0.30
+    failsafe_timeout_ms: 800
+    manual_linear_accel: 0.25
+    manual_linear_decel: 0.60
+    manual_angular_accel: 1.20
+    manual_angular_decel: 2.50
+    control_rate_hz: 20.0
+
+motion_controller_node:
+  ros__parameters:
+    line_topic: "/perception/line"
+    odom_topic: "/odom"
+    command_topic: "/motion/command"
+    status_topic: "/motion/status"
+    cmd_vel_topic: "/cmd_vel_auto"
+    error_topic: "/line_follower/error"
+    wide_roi_topic: "/perception/wide_roi"
+    control_rate_hz: 20.0
+    # PID garis
+    kp: 0.4
+    ki: 0.0
+    kd: 0.06
+    linear_speed: 0.5
+    slow_speed: 0.05
+    max_acceleration: 0.10
+    max_angular_speed: 1.0
+    max_lost_frames: 8
+    # Manuver belok berbasis yaw IMU + LCTT
+    turn_angle_rad: 1.55
+    u_turn_angle_rad: 3.10
+    turn_speed_radps: 0.45
+    min_turn_speed_radps: 0.22
+    yaw_kp: 1.2
+    seek_kp: 0.45
+    seek_kd: 0.06
+    turn_timeout_sec: 20.0
+    reacquire_frames: 2
+    reacquire_error_threshold: 0.25
+    reacquire_search_angle_rad: 0.60
+
+goal_follower_node:
+  ros__parameters:
+    odom_frame_id: "odom"
+    base_frame_id: "base_link"
+    goal_topic: "/goal_pose"
+    odom_topic: "/odom"
+    cmd_vel_topic: "/cmd_vel_auto"
+    status_topic: "/goal_follower/state"
+    marker_topic: "/goal_follower/active_goal_marker"
+    kp_linear: 0.5
+    kp_angular: 1.2
+    max_linear_speed: 0.15
+    min_linear_speed: 0.04
+    max_angular_speed: 0.60
+    min_angular_speed: 0.12
+    max_linear_accel: 0.15
+    max_angular_accel: 0.80
+    xy_goal_tolerance: 0.05
+    yaw_goal_tolerance: 0.10
+    heading_tolerance_to_drive: 0.30
+    align_final_yaw: true
+    goal_timeout_sec: 60.0
+    control_rate_hz: 20.0

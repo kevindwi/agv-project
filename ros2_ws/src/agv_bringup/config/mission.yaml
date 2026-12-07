@@ -1,0 +1,29 @@
+# Konfigurasi lapisan misi & perencanaan rute topologi
+
+mission_node:
+  ros__parameters:
+    confirm_frames: 3
+    trigger_distance_m: 0.70
+    creep_distance_m: 0.66
+    use_dynamic_creep: true
+    camera_offset_m: 0.45
+    camera_pitch_deg: 65.0
+    center_tolerance_m: 0.05
+    slow_distance_m: 2.00
+    detection_timeout_sec: 1.5
+    route_ids: [1, 2, 3]
+    route_actions: ["straight", "left", "stop"]
+    topological_mode: true
+    initial_checkpoint: 1
+    initial_heading: "S"
+    transit_hold_sec: 0.8
+    fail_on_line_lost: false
+    slow_down_on_approach: false
+    creep_with_slow_speed: false
+    goal_topic: "/mission/goal"
+    abort_topic: "/mission/abort"
+    marker_topic: "/perception/markers"
+    motion_command_topic: "/motion/command"
+    motion_status_topic: "/motion/status"
+    state_topic: "/mission/state"
+    graph_config_path: ""

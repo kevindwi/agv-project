@@ -1,0 +1,2 @@
+float32 max_linear_speed
+uint32 failsafe_timeout_ms

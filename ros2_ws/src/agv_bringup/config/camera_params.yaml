@@ -1,8 +1,0 @@
-camera_node:
-  ros__parameters:
-    camera_index: 0
-    frame_width: 320
-    frame_height: 240
-    fps: 30.0
-    pixel_format: "YUYV"
-    image_topic: "/camera/image_raw"

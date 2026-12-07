@@ -1,40 +1,59 @@
-# AGV IoT Dashboard (Raspberry Pi 5 + ROS 2 Jazzy)
+# AGV IoT Dashboard v2 (FastAPI Thin Gateway + Svelte 5)
 
-Stack:
-- **Backend**: Python + FastAPI + Uvicorn + `rclpy` ROS 2 Bridge (otomatis fallback ke mode simulasi jika ROS 2 tidak di-source)
-- **Frontend**: Svelte + Tailwind CSS
+Dashboard monitoring dan kendali jarak jauh berbasis web untuk AGV v2. Backend bertindak sebagai **Thin Gateway** antara WebSocket (`/ws`) dan **100% Typed Topics ROS 2**, dengan fallback otomatis ke **Offline Simulator** jika `rclpy` tidak aktif.
 
-## 1. Build Frontend (sekali saja, bisa di laptop atau RPi 5)
+## Struktur Modular
 
-```bash
-cd frontend
-pnpm install
-pnpm run build
+```text
+dashboard/
+├── backend/
+│   ├── main.py            # FastAPI app, endpoint /ws, loop broadcast telemetri (1..20 Hz)
+│   ├── ros_gateway.py     # Bridge ROS 2 (publish /agv/set_mode, /agv/set_estop, /agv/update_limits, /cmd_vel_web, /mission/goal)
+│   ├── ws_hub.py          # Manajemen koneksi WebSocket & metrik CPU/RAM/suhu RPi 5
+│   ├── simulator.py       # Simulator kinematika offline (aktif otomatis tanpa ROS 2)
+│   └── static/            # Output build frontend Svelte 5
+└── frontend/
+    └── src/
+        ├── App.svelte     # Shell utama (~109 baris)
+        ├── lib/ws.js      # Client WebSocket dengan auto-reconnect & heartbeat
+        ├── stores/agv.svelte.js   # State reaktif tunggal (Svelte 5 runes)
+        └── components/    # HeaderBar, TelemetryPanel, ControlDeck, WaypointPanel, TrackMap, LogConsole, ConfigModal
 ```
 
-Output build otomatis masuk ke `backend/static/`.
+## 1. Build Frontend
 
-## 2. Jalankan Backend dengan ROS 2 Bridge
+```bash
+cd dashboard/frontend
+npm install
+npm run build
+```
 
-Agar `rclpy` dan `agv_interfaces` terbaca oleh Python backend:
+Output build otomatis ditempatkan di `dashboard/backend/static/`.
+
+## 2. Jalankan Backend (Mode ROS 2 Produksi)
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-source ~/dev/agv-project/ros2_ws/install/setup.bash
+source ros2_ws/install/setup.bash
 
-cd ~/dev/agv-project/dashboard/backend
-python3 -m venv .venv --system-site-packages
-source .venv/bin/activate
-pip install -r requirements.txt
-
+cd dashboard/backend
 uvicorn main:app --host 0.0.0.0 --port 8000 --workers 1
 ```
 
-Buka browser dari laptop di jaringan yang sama:
-`http://<IP-RASPBERRY-PI>:8000`
+Akses melalui browser di jaringan yang sama: `http://<IP-RASPBERRY-PI>:8000`.
 
-> **Catatan:** Jika dijalankan tanpa `source` ROS 2, backend tetap berjalan otomatis dalam **mode simulasi (`SIM`)** untuk menguji tampilan UI.
+## 3. Mode Simulasi Offline & Development (Di Laptop)
 
-## 3. Mode Development (Opsional di Laptop)
+Jika dijalankan tanpa `source` ROS 2, backend otomatis masuk ke mode simulasi:
 
-Jalankan backend (`uvicorn main:app --reload`) dan frontend (`pnpm dev`) secara bersamaan. Vite otomatis meneruskan koneksi `/ws` ke port `8000`.
+```bash
+# Terminal 1 — Backend (simulasi offline)
+cd dashboard/backend
+uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+# Terminal 2 — Frontend (hot-reload Vite, proxy /ws -> port 8000)
+cd dashboard/frontend
+npm run dev
+```
+
+Referensi protokol JSON `/ws`: [04. Kontrak Antarmuka](../docs/04-interfaces.md#5-protokol-websocket-dashboard-ws) | Panduan operasi & `systemd`: [05. Panduan Operasional](../docs/05-operations.md).
