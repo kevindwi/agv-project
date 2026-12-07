@@ -92,12 +92,17 @@ class TurnManeuverController:
     def update_turn(
         self, current_yaw: float, odom_received: bool, line_found: bool = False
     ) -> Tuple[str, float]:
-        """Jalankan fase pemutaran robot hingga sudut target tercapai.
+        """Jalankan fase rotasi di tempat hingga `active_turn_angle` [rad] tercapai.
 
-        Jika sudah melewati sudut minimum (70% target) dan garis cabang sudah
-        terlihat kamera, langsung masuk ke fase LCTT agar tidak overshoot.
+        Mengakumulasi perubahan yaw secara inkremental (`angle_distance`) sehingga aman
+        terhadap wrap-around `±pi` dan mendukung putar balik 180° (`u_turn`).
+        - Jika `/odom` aktif: kecepatan sudut melambat proporsional (`yaw_kp * remaining`)
+          ter-clamp pada `[min_turn_speed, turn_speed]` [rad/s].
+        - Fallback open-loop: jika `/odom` belum diterima, memakai estimasi waktu * `turn_speed`.
+        - Failsafe timeout: jika durasi melebihi `max(turn_timeout, (angle/speed)*2.5)`,
+          mengembalikan `("TIMEOUT", 0.0)` untuk menghentikan rotasi.
 
-        Returns: (event, angular_z)
+        Returns: (event, angular_z [rad/s], `+` CCW/kiri, `-` CW/kanan)
           event: "TURNING", "REACHED_TARGET", atau "TIMEOUT"
         """
         now = time.monotonic()
@@ -149,15 +154,16 @@ class TurnManeuverController:
         normalized_error: float,
         max_angular_speed: float = 1.0,
     ) -> Tuple[str, float]:
-        """Jalankan fase penguncian garis cabang setelah sudut coarse tercapai (LCTT).
+        """Jalankan fase penguncian garis cabang (LCTT) setelah sudut coarse tercapai.
 
-        - Jika garis belum terlihat: lakukan pencarian 2 arah (maju searah belok
-          sebentar untuk kasus kurang putar, lalu sweep balik berlawanan arah
-          bila terjadi overshoot).
-        - Begitu garis terlihat: gunakan kontrol proporsional terhadap error garis
-          agar robot tepat terpusat tanpa overshoot.
+        - Jika garis belum terlihat: lakukan sweep 2 arah (Phase 0 searah belok hingga
+          `forward_limit` [rad], lalu Phase 1 berlawanan arah hingga `reverse_limit` [rad]);
+          bila melampaui batas sudut atau `turn_timeout` [s], kembalikan `("FAILED", 0.0)`.
+        - Jika garis terlihat: kontrol PD (`seek_kp`, `seek_kd`) memusatkan garis dengan
+          rem aktif deadband (`angular_z = 0.0`) saat `|normalized_error| <= reacquire_error_threshold`
+          selama `reacquire_frames` frame berturut-turut untuk mencegah osilasi.
 
-        Returns: (event, angular_z)
+        Returns: (event, angular_z [rad/s], `+` CCW/kiri, `-` CW/kanan)
           event: "SEEKING", "COMPLETE", atau "FAILED"
         """
         now = time.monotonic()

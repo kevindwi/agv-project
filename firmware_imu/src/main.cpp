@@ -10,6 +10,12 @@ Bno055Driver imu(Wire);
 unsigned long lastPublishMs = 0;
 unsigned long lastReconnectMs = 0;
 
+/**
+ * @brief Mengirim baris ASCII ke UART0 (`Serial`) dan USB-CDC (`USBSerial`) secara non-blocking.
+ *
+ * `USBSerial` hanya ditulis saat host terhubung (dengan `setTxTimeoutMs(0)` pada setup())
+ * agar kabel USB yang tidak terpasang tidak memblokir siklus pembacaan IMU 50 Hz.
+ */
 void sendLine(const char *line) {
   Serial.println(line);
 #if defined(CONFIG_IDF_TARGET_ESP32S3) && defined(ARDUINO_USB_MODE) &&         \
@@ -41,6 +47,13 @@ void reportI2cScan() {
   sendLine(buf);
 }
 
+/**
+ * @brief Menangani perintah karakter tunggal dari host SBC (`'R'`/`'r'` = reset heading IMU).
+ *
+ * Memanggil ulang `imu.begin()` untuk mereset referensi orientasi 6-DOF `IMUPLUS`.
+ * @warning Sebaiknya hanya dipicu saat robot diam karena perubahan referensi heading
+ *          mendadak saat bergerak dapat memengaruhi estimasi sudut manuver belok.
+ */
 void processCommandChar(char c) {
   if (c == 'R' || c == 'r') {
     if (imu.begin(BNO055_ADDR_PRIMARY, BNO055_ADDR_ALT)) {
@@ -89,6 +102,15 @@ void setup() {
   }
 }
 
+/**
+ * @brief Loop utama streaming IMU 50 Hz (`PUBLISH_PERIOD_MS = 20 ms`) dengan auto-reconnect I2C.
+ *
+ * - Saat sensor terputus (`!imu.isConnected()`): menghentikan pengiriman frame `I,...`
+ *   (sehingga `OdometryNode` di SBC otomatis beralih ke fallback encoder roda) dan
+ *   mencoba inisialisasi ulang tiap `RECONNECT_INTERVAL_MS` (1000 ms).
+ * - Saat terhubung: membaca sampel valid via `imu.readSample()` dan menerbitkan frame
+ *   `I,qx,qy,qz,qw,gx,gy,gz,ax,ay,az,calSys,calGyro,calAccel` ke SBC.
+ */
 void loop() {
   handleHostCommands();
 

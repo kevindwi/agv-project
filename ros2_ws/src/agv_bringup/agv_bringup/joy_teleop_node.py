@@ -12,6 +12,7 @@ from std_msgs.msg import String
 
 
 def _ramp(current: float, target: float, max_step: float) -> float:
+    """Membatasi laju perubahan kecepatan per siklus (slew-rate limiter) agar gerak halus."""
     diff = target - current
     if abs(diff) <= max_step:
         return target
@@ -91,6 +92,15 @@ class JoyTeleopNode(Node):
         return cur == 1 and prv == 0
 
     def joy_callback(self, msg: Joy):
+        """Memproses input gamepad `/joy` untuk keselamatan (E-Stop, Deadman) dan target kecepatan.
+
+        - Otomatis pasif jika `agv_dashboard_bridge` berjalan agar tidak terjadi konflik publisher.
+        - Mendeteksi otomatis layout 15-tombol (HID) vs 11-tombol (XInput).
+        - Interlock keselamatan: tombol `B` mengunci Software E-Stop dan mengirim `ABORT` + stop
+          seketika; `X` melepas E-Stop; gerak hanya diizinkan saat deadman `LB` (skala normal)
+          atau `RB` (skala 100% turbo) ditekan dan tidak dalam E-Stop.
+        - Konvensi arah: `target_lin` [m/s] (`+` maju), `target_ang` [rad/s] (`+` CCW/kiri).
+        """
         # Jika backend IoT Dashboard aktif, biarkan Dashboard yang mengelola /joy secara terpusat
         if self._is_dashboard_running():
             self.prev_buttons = list(msg.buttons)
@@ -156,6 +166,7 @@ class JoyTeleopNode(Node):
         self.prev_buttons = buttons
 
     def _stop_immediately(self, mission_cmd: str | None = None):
+        """Memutus seluruh kecepatan target & aktual seketika lalu mengirim `Twist()` nol."""
         self.target_lin = 0.0
         self.target_ang = 0.0
         self.current_lin = 0.0
@@ -166,6 +177,12 @@ class JoyTeleopNode(Node):
         self.cmd_pub.publish(Twist())
 
     def control_loop(self):
+        """Loop kontrol manual 20 Hz dengan watchdog dropout `/joy` dan ramping kecepatan.
+
+        Jika aliran `/joy` terhenti `> 0.8 s`, memicu `_stop_immediately()`.
+        Menggunakan batas percepatan/pengereman asimetris (pengereman lebih cepat:
+        `0.60 m/s^2` / `2.50 rad/s^2` dibanding akselerasi `0.25 m/s^2` / `1.20 rad/s^2`).
+        """
         now = time.monotonic()
         dt = min(0.2, max(0.01, now - self.last_tick))
         self.last_tick = now

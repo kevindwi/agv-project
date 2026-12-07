@@ -10,6 +10,16 @@ class PIDController:
         self.previous_error = 0.0
 
     def compute(self, error: float, dt: float) -> float:
+        """Menghitung koreksi PID dari error lateral garis dengan proteksi anti-windup.
+
+        Args:
+            error: Error lateral ternormalisasi pada ROI `[-1.0, +1.0]` (`-` garis di kiri,
+                `+` garis di kanan). Di LineFollowerNode output dinegasikan menjadi `angular.z`
+                [rad/s] (`+` belok kiri/CCW, `-` belok kanan/CW).
+            dt: Interval waktu antar frame [s]; mengembalikan `0.0` bila `dt <= 0.0`.
+
+        Akumulator integral dibatasi pada `[-1.0, +1.0]` untuk mencegah windup.
+        """
         if dt <= 0.0:
             return 0.0
 
@@ -23,5 +33,6 @@ class PIDController:
         return (self.kp * error) + (self.ki * self.integral) + (self.kd * derivative)
 
     def reset(self):
+        """Mereset integral dan error sebelumnya saat berhenti, line-lost, atau ganti mode."""
         self.integral = 0.0
         self.previous_error = 0.0

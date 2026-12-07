@@ -87,6 +87,12 @@ class ImuBridgeNode(Node):
             self._serial = None
 
     def _process_line(self, line: str):
+        """Memvalidasi frame serial BNO055 (`I,...`) dan menerbitkan `sensor_msgs/Imu`.
+
+        Frame dengan norma quaternion `< 1e-4` dibuang demi mencegah orientasi NaN/invalid
+        masuk ke fusi odometri; quaternion yang lolos dinormalisasi ke panjang satuan.
+        Satuan keluaran: `angular_velocity` [rad/s], `linear_acceleration` [m/s^2].
+        """
         if line.startswith("S,"):
             self.get_logger().info(f"[ESP32-IMU] {line[2:]}")
             return

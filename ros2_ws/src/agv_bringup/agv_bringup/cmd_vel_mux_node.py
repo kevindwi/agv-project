@@ -64,6 +64,13 @@ class CmdVelMuxNode(Node):
         )
 
     def _publish_clamped(self, msg: Twist, is_manual: bool = False):
+        """Menerbitkan Twist ke /cmd_vel dengan batas kecepatan linier & pembaruan watchdog.
+
+        Kecepatan `linear.x` [m/s] dibatasi pada `[-max_linear_speed, +max_linear_speed]`
+        (`+` maju, `-` mundur), sementara `angular.z` [rad/s] (`+` CCW/kiri, `-` CW/kanan)
+        diteruskan langsung. Jika `is_manual=True`, timer watchdog diperbarui dan status
+        `_manual_moving` diaktifkan bila `|linear.x| > 1e-4` atau `|angular.z| > 1e-4`.
+        """
         out = Twist()
         out.linear.x = max(
             -self.max_linear_speed, min(self.max_linear_speed, float(msg.linear.x))
@@ -81,6 +88,12 @@ class CmdVelMuxNode(Node):
             )
 
     def _watchdog_tick(self):
+        """Watchdog failsafe mode manual (20 Hz): hentikan robot jika sinyal kontrol putus.
+
+        Saat mode `MANUAL_JOY` atau `MANUAL_WEB` sedang bergerak (`_manual_moving=True`)
+        dan tidak ada perintah baru melebihi `failsafe_timeout_sec` (default 0.8 s),
+        segera menerbitkan `Twist()` nol untuk menghentikan aktuator.
+        """
         if self.mode not in ("MANUAL_JOY", "MANUAL_WEB") or not self._manual_moving:
             return
         if (time.monotonic() - self._last_manual_cmd_ts) > self.failsafe_timeout_sec:
@@ -88,16 +101,23 @@ class CmdVelMuxNode(Node):
             self.cmd_vel_pub.publish(Twist())
 
     def max_speed_callback(self, msg: Float32):
+        """Memperbarui batas kecepatan linier maksimum [m/s] (ter-clamp 0.05..3.0 m/s)."""
         val = max(0.05, min(3.0, float(msg.data)))
         if abs(val - self.max_linear_speed) > 1e-3:
             self.max_linear_speed = val
             self.get_logger().info(f"Mux max_linear_speed diperbarui -> {val:.2f} m/s")
 
     def failsafe_callback(self, msg: Int32):
+        """Memperbarui durasi timeout watchdog manual [ms] (ter-clamp 100..5000 ms)."""
         ms = max(100, min(5000, int(msg.data)))
         self.failsafe_timeout_sec = ms / 1000.0
 
     def mode_callback(self, msg: String):
+        """Mengatur gerbang mode kontrol (`IDLE`, `AUTO`, `MANUAL_JOY`, `MANUAL_WEB`, `ESTOP`).
+
+        Setiap perpindahan mode atau penerimaan `ESTOP` segera menerbitkan `Twist()` nol
+        dan mereset `_manual_moving` agar tidak ada sisa kecepatan dari sumber sebelumnya.
+        """
         next_mode = msg.data.strip().upper()
         if next_mode not in VALID_MODES:
             self.get_logger().warning(f"Mode kontrol tidak dikenal: {msg.data}")

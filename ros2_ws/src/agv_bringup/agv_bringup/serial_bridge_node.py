@@ -60,12 +60,18 @@ class SerialBridgeNode(Node):
             self._serial = None
 
     def cmd_vel_callback(self, msg: Twist):
-        """Kirim perintah gerak LANGSUNG seketika saat pesan /cmd_vel tiba."""
+        """Meneruskan perintah `/cmd_vel` langsung ke MCU Arduino Mega via serial.
+
+        Mengirim `linear.x` [m/s] (`+` maju, `-` mundur) dan `angular.z` [rad/s]
+        (`+` CCW/kiri, `-` CW/kanan) dalam format frame `C,<linear_x>,<angular_z>\\n`
+        serta memperbarui `last_cmd_time` untuk mengatur timer keepalive idle.
+        """
         now = time.monotonic()
         self.last_cmd_time = now
         self._send_command(msg.linear.x, msg.angular.z)
 
     def _send_command(self, linear_x: float, angular_z: float):
+        """Mengirim frame kecepatan ASCII `C,<linear_x>,<angular_z>\\n` ke serial MCU."""
         if self._serial is None or not self._serial.is_open:
             return
         frame = f"C,{linear_x:.4f},{angular_z:.4f}\n"
@@ -75,6 +81,14 @@ class SerialBridgeNode(Node):
             self.get_logger().warn(f"Gagal mengirim serial: {e}")
 
     def timer_callback(self):
+        """Loop 50 Hz untuk keepalive serial saat idle dan pembacaan delta encoder non-blocking.
+
+        - **Keepalive keselamatan:** Bila tidak ada `/cmd_vel` selama `> 250 ms`, mengirim
+          `C,0.0000,0.0000\\n` tiap `150 ms` agar watchdog MCU (500 ms) tidak memicu timeout
+          palsu saat robot memang diperintahkan diam.
+        - **Telemetri encoder:** Mem-parsing frame `E,<left_ticks>,<right_ticks>\\n`
+          (delta pulsa bertanda per siklus MCU) ke `/agv/encoder_delta`.
+        """
         now = time.monotonic()
 
         # 1. HANYA kirim keepalive 'C,0,0' saat IDLE (tidak ada /cmd_vel aktif) setiap 150 ms

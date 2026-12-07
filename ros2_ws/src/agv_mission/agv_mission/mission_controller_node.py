@@ -160,6 +160,12 @@ class MissionControllerNode(Node):
             self.get_logger().info("Route kosong; misi dalam keadaan IDLE.")
 
     def goal_callback(self, msg: Int32):
+        """Menerima target checkpoint `/mission/goal` dan memulai rute topologi baru.
+
+        Hanya diterima saat `topological_mode=True` dan state `IDLE` atau `ARRIVED`
+        (mencegah override rute di tengah manuver). Jika aksi keberangkatan adalah
+        `left`/`right`/`u_turn`, FSM masuk `TURNING` di tempat sebelum `NAVIGATING`.
+        """
         if not self.topological_mode or self.planner is None:
             self.get_logger().warning("Perintah /mission/goal diabaikan (topological_mode=false).")
             return
@@ -213,6 +219,16 @@ class MissionControllerNode(Node):
             self._check_creep_progress()
 
     def detection_callback(self, msg: ArucoDetection):
+        """Memproses deteksi ArUco untuk pemicu checkpoint dan perayapan (creep) ke persimpangan.
+
+        Diabaikan saat state `ARRIVED`, `ERROR`, `IDLE`, `CREEPING`, atau `TURNING`.
+        Saat `RouteManager` mengembalikan `TRIGGER`:
+        - Menghitung jarak perayapan dinamis `distance_m * cos(camera_pitch_deg) + camera_offset_m`
+          [m] (atau `creep_distance_m` statis) agar pusat roda robot tepat tiba di atas
+          persimpangan sebelum mengeksekusi belok/berhenti.
+        - Jika jarak creep `> 0` dan `/odom` aktif, berpindah ke `CREEPING`; jika tidak,
+          langsung mengeksekusi aksi checkpoint.
+        """
         if self.state in ("ARRIVED", "ERROR", "IDLE", "CREEPING", "TURNING"):
             return
 
@@ -278,6 +294,7 @@ class MissionControllerNode(Node):
                 self._execute_checkpoint_action(int(msg.id), action)
 
     def _check_creep_progress(self):
+        """Memantau jarak tempuh odometri Euclidean [m] selama `CREEPING` hingga mencapai `active_creep_distance`."""
         dx = self.current_x - self.creep_start_x
         dy = self.current_y - self.creep_start_y
         dist_traveled = math.hypot(dx, dy)
@@ -294,6 +311,7 @@ class MissionControllerNode(Node):
             self._execute_checkpoint_action(marker_id, action)
 
     def _execute_checkpoint_action(self, marker_id: int, action: str):
+        """Menjalankan aksi fisik di checkpoint (`stop`, `left`/`right`/`u_turn`, atau `straight`/`TRANSIT`)."""
         self.current_checkpoint = int(marker_id)
         if self.planned_headings and self.route_mgr.route_idx < len(self.planned_headings):
             self.current_heading = self.planned_headings[self.route_mgr.route_idx]
@@ -322,6 +340,12 @@ class MissionControllerNode(Node):
             self._advance_route()
 
     def status_callback(self, msg: String):
+        """Memantau status `/line_follower/state` untuk menyelesaikan belok atau memicu failsafe `ERROR`.
+
+        - `TURN_COMPLETE`: melanjutkan ke `NAVIGATING` (belok keberangkatan) atau waypoint berikutnya.
+        - `TURN_FAILED`: memicu `_fail()` dan menghentikan robot.
+        - `LINE_LOST` (jika `fail_on_line_lost=True` saat bergerak): memicu `_fail()`.
+        """
         status = msg.data.strip().upper()
         self.line_status = status
 
@@ -383,6 +407,7 @@ class MissionControllerNode(Node):
         self.publish_state()
 
     def _fail(self, reason: str):
+        """Transisi failsafe ke state `ERROR`: batalkan creep/transit dan kirim `STOP` ke aktuator."""
         if self.state == "ERROR":
             return
         self.get_logger().error(reason)
@@ -398,6 +423,7 @@ class MissionControllerNode(Node):
             self._abort_mission()
 
     def _abort_mission(self):
+        """Membatalkan misi aktif (`ABORT`): mengosongkan rute/creep/belok, kembali ke `IDLE`, dan mengirim `STOP`."""
         if self.state == "IDLE":
             self._send_control("STOP")
             return

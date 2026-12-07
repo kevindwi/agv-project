@@ -167,6 +167,15 @@ class LineFollowerNode(Node):
         return SetParametersResult(successful=True)
 
     def mission_callback(self, msg: String):
+        """Menangani transisi state gerak otonom dari topik `/mission/control`.
+
+        - `FOLLOW` / `SLOW`: mengaktifkan pelacakan garis (reset PID saat masuk dari state lain).
+        - `STOP` / `ABORT`: menolkan `current_linear_speed`, mereset manuver belok, dan
+          memasuki `STOP` (penerbitan `Twist()` nol dipastikan pada siklus berikutnya).
+        - `LEFT`/`TURN_LEFT`/`U_TURN` (`direction=+1`, CCW) dan `RIGHT`/`TURN_RIGHT`
+          (`direction=-1`, CW): menolkan kecepatan linier, mereset PID, dan memulai rotasi
+          di tempat (`TURN`).
+        """
         command = msg.data.strip().upper()
         if command in ("FOLLOW", "SLOW", "STOP", "ABORT"):
             prev_state = self.mission_state
@@ -215,6 +224,18 @@ class LineFollowerNode(Node):
         self.odom_received = True
 
     def image_callback(self, msg: Image):
+        """Loop kontrol visi-ke-aktuasi utama (dibatasi `processing_fps`) dengan failsafe garis hilang.
+
+        Menjalankan urutan state navigasi otonom:
+        - `STOP`: menerbitkan `Twist()` nol dan mereset PID saat kecepatan mencapai 0.
+        - `TURN` / `SEEK_LINE`: rotasi di tempat dan penguncian garis LCTT via `TurnManeuverController`;
+          event `TIMEOUT`/`FAILED` memicu `_fail_turn()` (berhenti aman + status `TURN_FAILED`).
+        - `FOLLOW` / `SLOW`: mengemudikan `angular.z = -pid.compute(error, dt)` [rad/s] ter-clamp
+          pada `±max_angular_speed` dengan `linear.x` [m/s] yang dibatasi slew-rate.
+        - **Failsafe Line Lost:** mentoleransi kehilangan garis sementara (*coasting*) hingga
+          `max_lost_frames` (8 frame); melebihi ambang tersebut langsung mengerem (`Twist()` nol),
+          mereset PID, dan menerbitkan status `LINE_LOST`.
+        """
         now = time.monotonic()
         if now - self.last_process_time < 1.0 / self.processing_fps:
             return
@@ -357,7 +378,11 @@ class LineFollowerNode(Node):
             self._publish_debug(res.debug_image)
 
     def _update_linear_speed(self, dt: float):
-        """Slew rate limiter untuk akselerasi & deselerasi linier halus."""
+        """Slew-rate limiter akselerasi & deselerasi linier (`max_acceleration` [m/s^2]).
+
+        Memaksa target kecepatan `0.0 m/s` pada state `STOP`, `TURN`, dan `SEEK_LINE`
+        agar tidak terjadi gaya sentak atau roda selip saat perubahan kecepatan.
+        """
         if self.mission_state in ("STOP", "TURN", "SEEK_LINE"):
             target = 0.0
         elif self.mission_state == "SLOW":
@@ -376,6 +401,7 @@ class LineFollowerNode(Node):
             )
 
     def _fail_turn(self, reason: str):
+        """Failsafe kegagalan manuver belok: paksa state `STOP`, nolkan kecepatan, dan kirim `TURN_FAILED`."""
         self.get_logger().error(reason)
         self.mission_state = "STOP"
         self.current_linear_speed = 0.0

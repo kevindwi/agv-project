@@ -115,6 +115,11 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
             self.odom_received = True
 
     def _on_encoder(self, msg: Int64MultiArray) -> None:
+        """Mengonversi delta encoder bertanda `[left_ticks, right_ticks]` menjadi RPM roda.
+
+        Menggunakan `ENCODER_CPR = 900` ticks/rev pada periode kontrol `0.1 s`
+        (`+` putaran maju, `-` putaran mundur, satuan [rpm]).
+        """
         if len(msg.data) != 2:
             return
         left_ticks, right_ticks = int(msg.data[0]), int(msg.data[1])
@@ -159,7 +164,15 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
             self._emit_log("INFO", f"[ArUco] Marker ID {marker_id} terdeteksi ({dist:.2f} m)")
 
     def _on_joy(self, msg: Any) -> None:
-        """Terjemahkan input gamepad Rexus Asta GX150 V2 (auto-detect HID 15 tombol / XInput 11 tombol)."""
+        """Menerjemahkan `/joy` gamepad Rexus Asta GX150 V2 menjadi aksi keselamatan & kecepatan.
+
+        - Mendeteksi otomatis layout 15-tombol (HID: `LB=6, RB=7, B=1, X=3, Y=4, Back=10, Start=11`)
+          vs 11-tombol (XInput: `LB=4, RB=5, B=1, X=2, Y=3, Back=6, Start=7`).
+        - Memancarkan edge-triggered event mode & E-Stop (`B` = E-Stop, `X` = lepas E-Stop).
+        - Mewajibkan tombol deadman (`LB` normal / `RB` turbo) ditekan untuk mengeluarkan
+          perintah `gamepad_vel` ternormalisasi (`+` maju, `+` CCW/kiri); saat dilepas,
+          langsung mengirim event `active=False` (kecepatan 0).
+        """
         with self._lock:
             self.last_joy_ts = time.monotonic()
         buttons = [int(b) for b in msg.buttons]
@@ -261,6 +274,7 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
             }
 
     def is_mux_active(self) -> bool:
+        """Mendeteksi keberadaan `cmd_vel_mux_node` & `teleop_twist_joy_node` tiap 1 s untuk routing aman."""
         now = time.monotonic()
         if now - self._last_mux_check >= 1.0:
             self._last_mux_check = now
@@ -274,6 +288,7 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
         return self._mux_active
 
     def publish_cmd_vel(self, linear_x: float, angular_z: float) -> None:
+        """Menerbitkan perintah manual Web (`linear_x` [m/s], `angular_z` [rad/s]) ke `/cmd_vel_web` atau fallback `/cmd_vel`."""
         msg = Twist()
         msg.linear.x = float(linear_x)
         msg.angular.z = float(angular_z)
@@ -284,6 +299,7 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
             self.estop_cmd_vel_pub.publish(msg)
 
     def publish_joy_cmd_vel(self, linear_x: float, angular_z: float) -> None:
+        """Menerbitkan perintah manual Joystick (`linear_x` [m/s], `angular_z` [rad/s]) ke `/cmd_vel_joy` atau fallback `/cmd_vel`."""
         msg = Twist()
         msg.linear.x = float(linear_x)
         msg.angular.z = float(angular_z)
@@ -302,6 +318,7 @@ class _AgvBridgeNode(Node):  # type: ignore[misc]
         self.failsafe_pub.publish(Int32(data=int(failsafe_timeout_ms)))
 
     def publish_estop_stop(self) -> None:
+        """Mengirim `Twist()` nol serentak ke `/cmd_vel_web` dan `/cmd_vel` sebagai henti darurat redundan."""
         stop_msg = Twist()
         self.cmd_vel_pub.publish(stop_msg)
         self.estop_cmd_vel_pub.publish(stop_msg)
@@ -366,6 +383,7 @@ class RosBridgeManager:
             pass
 
     def stop(self) -> None:
+        """Shutdown fail-safe: setel mode ke `IDLE` dan kirim stop darurat sebelum menutup node ROS 2."""
         self.running = False
         if self._node is not None:
             try:

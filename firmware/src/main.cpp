@@ -46,6 +46,21 @@ void loop() {
   fsm.update();
 }
 
+/**
+ * @brief Memproses tombol keselamatan dan operasi fisik (E-Stop, Reset, Start/Stop).
+ *
+ * Setiap tombol melalui debounce 50 ms (`Button::loop()`). Urutan evaluasi dan efeknya:
+ * 1. **Software E-Stop (`E_STOP_BTN_PIN` = 37, `INPUT_PULLUP`, aktif `HIGH` / NC):**
+ *    Prioritas tertinggi. Mengunci `eStopActive = true` dan memaksa transisi ke
+ *    `AgvState::ESTOP`, yang segera memutus aktuasi motor (`stopMotors()`) serta
+ *    mereset PID, target kecepatan, dan buffer serial.
+ * 2. **Reset (`RESET_BTN_PIN` = 42, aktif `LOW`):**
+ *    Hanya berefek saat state `ESTOP` atau `ERROR`. Membuka latch `eStopActive` dan
+ *    memindahkan FSM ke `AgvState::IDLE` (motor tetap berhenti, tidak langsung berjalan).
+ * 3. **Start/Stop (`START_STOP_BTN_PIN` = 40, aktif `LOW`):**
+ *    Toggle antara `IDLE` <-> `MOVING`; diabaikan selama state `ESTOP` atau `ERROR`.
+ *    Saat masuk `MOVING`, motor tetap ditahan oleh watchdog hingga perintah serial baru tiba.
+ */
 void handleButtons() {
   // E-Stop
   if (eStopBtn.loop()) {

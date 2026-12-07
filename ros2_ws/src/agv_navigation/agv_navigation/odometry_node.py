@@ -111,6 +111,13 @@ class OdometryNode(Node):
         )
 
     def imu_callback(self, msg: Imu):
+        """Memperbarui heading `theta` [rad] dan `angular_velocity` [rad/s] dari IMU BNO055.
+
+        Menyelaraskan `imu_yaw_offset` saat pertama kali aktif atau saat pulih setelah
+        timeout `> imu_timeout_sec` (default 0.5 s) agar tidak terjadi lompatan sudut
+        mendadak pada pose robot maupun manuver belok. Tanda positif = rotasi CCW (kiri)
+        kecuali `invert_imu_yaw=True`.
+        """
         now = time.monotonic()
         q = msg.orientation
         raw_yaw = quaternion_to_yaw(q.x, q.y, q.z, q.w)
@@ -129,6 +136,16 @@ class OdometryNode(Node):
         self.publish_odom_and_tf()
 
     def encoder_callback(self, message: Int64MultiArray):
+        """Mengintegrasikan delta encoder `[left_ticks, right_ticks]` menjadi pose 2D `(x, y, theta)`.
+
+        Konversi jarak memakai `pi * wheel_diameter_m / encoder_pulses_per_wheel_rev`
+        (`+` maju, `-` mundur, satuan [m] dan [m/s]):
+        - **IMU aktif (`_is_imu_fresh()`):** menggunakan orientasi BNO055 dengan integrasi
+          titik tengah `theta - 0.5 * angular_velocity * min(dt, 0.15)` agar belok di tempat
+          tidak mendistorsi posisi X/Y.
+        - **Fallback otomatis:** jika IMU tidak aktif/timeout, menghitung `delta_theta`
+          [rad] (`+` CCW) dari selisih jarak `(right - left) / wheel_separation_m`.
+        """
         if len(message.data) != 2:
             return
 

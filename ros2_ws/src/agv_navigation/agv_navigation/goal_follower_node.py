@@ -163,6 +163,12 @@ class GoalFollowerNode(Node):
         self._publish_status("NEW_GOAL_RECEIVED", force=True)
 
     def control_loop(self):
+        """Loop kontrol navigasi titik-ke-titik (20 Hz) dengan proteksi odometri dan timeout.
+
+        - Menahan robot tetap diam jika tidak ada target aktif atau `/odom` belum diterima.
+        - Jika durasi perjalanan melebihi `goal_timeout_sec`, memicu `_abort_goal("TIMEOUT")`
+          yang menghentikan motor segera (`Twist()` nol) dan mereset ramp kontroler.
+        """
         now = time.monotonic()
         dt = max(1e-4, min(0.2, now - self.last_control_time))
         self.last_control_time = now
@@ -212,6 +218,7 @@ class GoalFollowerNode(Node):
         self._clear_marker()
 
     def _abort_goal(self, reason: str):
+        """Membatalkan goal aktif, menghentikan robot segera, dan menerbitkan status `GOAL_ABORTED_*`."""
         self._stop_robot()
         self.active_goal = False
         self.state = reason
@@ -219,6 +226,7 @@ class GoalFollowerNode(Node):
         self._clear_marker()
 
     def _stop_robot(self):
+        """Mereset state ramp kontroler dan menerbitkan `Twist()` nol ke `/cmd_vel`."""
         self.controller.reset()
         self.cmd_vel_pub.publish(Twist())
 

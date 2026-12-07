@@ -50,6 +50,7 @@ class RobotState:
 
 
 def _ramp(current: float, target: float, max_step: float) -> float:
+    """Membatasi laju perubahan kecepatan per siklus (slew-rate limiter) agar gerak manual halus."""
     diff = target - current
     if abs(diff) <= max_step:
         return target
@@ -62,6 +63,11 @@ connected_clients: set[WebSocket] = set()
 
 
 def compute_control_mode() -> str:
+    """Menentukan mode gerbang `/agv/control_mode` dengan prioritas keselamatan tertinggi.
+
+    Urutan prioritas: `ESTOP` (selalu menang bila `state.estop=True`) > `AUTO` >
+    `MANUAL_JOY` / `MANUAL_WEB` > `IDLE`.
+    """
     if state.estop:
         return "ESTOP"
     if state.mode == "AUTO":
@@ -72,6 +78,7 @@ def compute_control_mode() -> str:
 
 
 def sync_control_mode() -> None:
+    """Menyinkronkan mode aktif, batas `max_speed` [m/s], dan timeout failsafe [ms] ke mux ROS 2."""
     ros_bridge.send_control_mode(compute_control_mode())
     ros_bridge.send_limits(state.max_speed, state.failsafe_timeout_ms)
 
@@ -116,7 +123,19 @@ def get_rpi_stats() -> dict[str, float]:
 
 
 async def telemetry_loop() -> None:
-    """Loop telemetri (ROS 2 bridge / fallback simulasi) & fail-safe watchdog."""
+    """Loop kontrol manual, fail-safe watchdog, sinkronisasi mode, dan telemetri WebSocket.
+
+    Perilaku keselamatan & fisik utama:
+    - Membatasi interval `<= 100 ms` saat mode `MANUAL` aktif agar `serial_bridge_node`
+      tidak menganggap aliran `/cmd_vel` idle (`> 250 ms`).
+    - Menyinkronkan `/agv/control_mode` & batas kecepatan ke `cmd_vel_mux_node` tiap `1 s`.
+    - Memproses event gamepad: `estop_on` langsung memutus kecepatan + `ABORT` + `send_estop_stop()`;
+      deadman mengubah mode ke `MANUAL` (`ABORT` misi) dengan skala `65%` normal / `100%` turbo.
+    - **Watchdog Manual:** jika selisih sejak perintah/heartbeat terakhir melebihi
+      `failsafe_timeout_ms` (default 800 ms), langsung menolkan kecepatan dan mengirim stop.
+    - **Ramping Asimetris:** pengereman lebih cepat (`0.60 m/s^2`, `2.50 rad/s^2`) daripada
+      akselerasi (`0.25 m/s^2`, `1.20 rad/s^2`) untuk mencegah roda selip.
+    """
     t0 = time.monotonic()
     prev_tick = t0
     last_mode_sync = 0.0
@@ -381,6 +400,18 @@ async def on_shutdown() -> None:
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket) -> None:
+    """Endpoint WebSocket dua arah untuk kontrol operator dengan interlock keselamatan.
+
+    Aturan gating perintah fisik:
+    - `estop`: mengunci/melepas `state.estop`; saat aktif langsung menolkan kecepatan,
+      mengirim `ABORT` misi, dan menerbitkan stop ke `/cmd_vel` + `/cmd_vel_web`.
+    - `set_mode` / `set_manual_source`: selalu menghentikan kecepatan & membatalkan misi
+      (`ABORT`) saat pindah ke `IDLE`/`MANUAL` atau ganti sumber `JOYSTICK <-> WEB`.
+    - `cmd_vel`: hanya diproses saat `mode == "MANUAL"`, `manual_source == "WEB"`, dan
+      `not estop`, dengan clamping `[-max_speed, +max_speed]` [m/s] dan `[-1.5, +1.5]` [rad/s].
+    - `heartbeat`: me-refresh `last_cmd_time` agar watchdog manual tidak memutus gerak.
+    - `set_waypoint`: hanya dikirim ke `/mission/goal` saat `mode == "AUTO"` dan `not estop`.
+    """
     await ws.accept()
     connected_clients.add(ws)
     bridge_mode = (

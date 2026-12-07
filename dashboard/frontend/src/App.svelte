@@ -108,6 +108,10 @@
     }
   }
 
+  /**
+   * Mengirim paket `heartbeat` tiap 120 ms selama tombol gerak manual Web ditahan
+   * agar watchdog backend (`failsafe_timeout_ms`, default 800 ms) tidak memutus aktuator.
+   */
   function startManualHeartbeat() {
     if (manualHeartbeatTimer) return;
     manualHeartbeatTimer = setInterval(() => {
@@ -138,6 +142,10 @@
     socket?.send({ type: "set_manual_source", source: nextSource });
   }
 
+  /**
+   * Mengaktifkan/melepas Software E-Stop via WebSocket; langsung membersihkan
+   * input keyboard tertahan dan menghentikan timer heartbeat manual.
+   */
   function toggleEstop() {
     pressedKeys.clear();
     activeCommand = "STOP";
@@ -145,6 +153,12 @@
     socket?.send({ type: "estop", active: !estop });
   }
 
+  /**
+   * Mengirim perintah gerak manual tombol Web (`linear` [m/s], `angular` [rad/s]).
+   * - `"STOP"` selalu diteruskan tanpa guard agar perintah berhenti selalu dieksekusi.
+   * - Arah lain hanya diizinkan saat `manualUnlocked` (`ONLINE && !estop && MANUAL && WEB`):
+   *   maju `+75% max_speed`, mundur `-55% max_speed`, belok kiri `+0.55 rad/s` (CCW), kanan `-0.55 rad/s` (CW).
+   */
   function setDriveCommand(dir) {
     if (dir === "STOP") {
       activeCommand = "STOP";
@@ -173,6 +187,10 @@
       socket?.send({ type: "cmd_vel", linear: 0, angular: -0.55 });
   }
 
+  /**
+   * Memetakan kombinasi tombol WASD/Panah aktif menjadi `(linear, angular)` [m/s, rad/s]
+   * hanya saat `manualUnlocked`; tombol berlawanan saling meniadakan dan berhenti otomatis saat dilepas.
+   */
   function syncKeyboardDrive() {
     if (!manualUnlocked) return;
     const up = pressedKeys.has("w") || pressedKeys.has("arrowup");
@@ -201,6 +219,10 @@
     socket?.send({ type: "cmd_vel", linear: lin, angular: ang });
   }
 
+  /**
+   * Mengirim target checkpoint `/mission/goal`; dikunci hanya untuk mode `AUTO`
+   * (`autoWaypointUnlocked`) agar klik tak sengaja di `IDLE`/`MANUAL` tidak menggerakkan robot.
+   */
   function selectWaypoint(wpId) {
     if (!autoWaypointUnlocked) return;
     waypoints = waypoints.map((w) => {
@@ -289,6 +311,10 @@
     }
   }
 
+  /**
+   * Failsafe kehilangan fokus jendela: segera mengirim `STOP` bila tombol gerak
+   * sedang ditekan saat pengguna berpindah tab/aplikasi agar tidak terjadi stuck-key runaway.
+   */
   function handleWindowBlur() {
     if (pressedKeys.size > 0) {
       pressedKeys.clear();
